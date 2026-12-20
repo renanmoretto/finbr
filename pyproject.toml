@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 keywords = [
     "cli", "finance", "brasil", "b3", "bovespa", "ibov",
     "cdi", "selic", "ipca", "bcb", "sgs", "di1", "cotahist",
-    "fundamentus", "statusinvest", "mercado-financeiro",
+    "fundamentus", "cvm", "mercado-financeiro",
     "brazil", "brazilian-stocks", "ibovespa", "stock-market", "market-data",
     "financial-data", "ai-agents", "llm", "claude-code",
 ]
