@@ -34,7 +34,7 @@ def detalhes(ticker: str) -> dict:
     for label in labels:
         if not label:
             continue
-        value = soup.find(string=label).find_next('span').text.replace('\n', '').replace(' ', '')
+        value = ' '.join(soup.find(string=label).find_next('span').text.split())
         dict_key = (
             label.lower()
             .replace(' ', '_')
