@@ -22,6 +22,67 @@ def _request(url: str) -> requests.Response:
     return response
 
 
+_COLUNAS_RESULTADO = {
+    'Papel': 'ticker',
+    'Cotação': 'price',
+    'P/L': 'p_l',
+    'P/VP': 'p_vp',
+    'PSR': 'psr',
+    'Div.Yield': 'dy',
+    'P/Ativo': 'p_ativo',
+    'P/Cap.Giro': 'p_cap_giro',
+    'P/EBIT': 'p_ebit',
+    'P/Ativ Circ.Liq': 'p_ativ_circ_liq',
+    'EV/EBIT': 'ev_ebit',
+    'EV/EBITDA': 'ev_ebitda',
+    'Mrg Bruta': 'margem_bruta',
+    'Mrg Ebit': 'margem_ebit',
+    'Mrg. Líq.': 'margem_liquida',
+    'Liq. Corr.': 'liquidez_corrente',
+    'ROIC': 'roic',
+    'ROE': 'roe',
+    'Liq.2meses': 'liquidez_2meses',
+    'Patrim. Líq': 'patrimonio_liquido',
+    'Dív.Líq/ Patrim.': 'div_liq_patrimonio',
+    'Cresc. Rec.5a': 'cresc_receita_5a',
+}
+
+
+def _numero_br(texto: str) -> float | None:
+    texto = texto.strip().replace('.', '').replace(',', '.').replace('%', '')
+    try:
+        return float(texto)
+    except ValueError:
+        return None
+
+
+def resultado() -> list[dict]:
+    response = _request(f'{URL}/resultado.php')
+    soup = BeautifulSoup(response.content, 'html.parser')
+    tabela = soup.find('table')
+    if tabela is None:
+        raise ValueError('fundamentus: tabela não encontrada em resultado.php')
+
+    cabecalho = [th.get_text(strip=True) for th in tabela.find_all('th')]
+    faltando = [c for c in cabecalho if c not in _COLUNAS_RESULTADO]
+    if faltando:
+        logger.warning('fundamentus: colunas desconhecidas em resultado.php: %s', faltando)
+    chaves = [_COLUNAS_RESULTADO.get(c, c) for c in cabecalho]
+
+    data = []
+    for tr in tabela.find_all('tr')[1:]:
+        celulas = [td.get_text(strip=True) for td in tr.find_all('td')]
+        if len(celulas) != len(chaves):
+            continue
+        linha = {'ticker': celulas[0]}
+        for chave, texto in zip(chaves[1:], celulas[1:]):
+            linha[chave] = _numero_br(texto)
+        data.append(linha)
+
+    logger.debug('fundamentus: resultado.php com %d ações', len(data))
+    return data
+
+
 def detalhes(ticker: str) -> dict:
     response = _request(f'{URL}/detalhes.php?papel={ticker}')
 

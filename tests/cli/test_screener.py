@@ -68,7 +68,7 @@ class TestFiltrar(unittest.TestCase):
 
 class TestScreenerCli(unittest.TestCase):
     def _run(self, *args):
-        with mock.patch('finbr.statusinvest.acao.screener', return_value=DATA):
+        with mock.patch('finbr.fundamentus.resultado', return_value=DATA):
             return CliRunner().invoke(app, ['screener', *args])
 
     def test_csv(self):

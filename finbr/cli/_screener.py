@@ -9,7 +9,7 @@ from typing import Optional
 import pandas as pd
 import typer
 
-from ..statusinvest import acao as si_acao
+from .. import fundamentus
 from ._output import Format, _resolve_format, emit
 
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ def screener(
         None, '--limit', '-n', help='Limita N primeiros resultados.'
     ),
 ) -> None:
-    data = si_acao.screener()
+    data = fundamentus.resultado()
     df = filtrar(data, where=where, sort=sort, desc=desc, colunas=colunas, limit=limit)
     if _resolve_format(fmt, output) == Format.json:
         # JSON omite campos ausentes em vez de emitir NaN (inválido em JSON)
