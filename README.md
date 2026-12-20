@@ -1,8 +1,8 @@
 # finbr
 
-**CLI para dados do mercado financeiro brasileiro.** Ações, índices, macro (CDI/SELIC/IPCA), DI1, COTAHIST, notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Claude Code, Codex, Grok, Gemini CLI, Cursor).
+**CLI para dados do mercado financeiro brasileiro.** Ações da B3, demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
 
-> **English:** finbr is a command-line tool and Python library for Brazilian financial market data — B3 stocks (fundamentals, dividends, financial statements, prices), Ibovespa and other indices, Central Bank macro series (CDI, SELIC, IPCA, any SGS series), DI1 futures, COTAHIST files, the B3 business-day calendar and a stock screener. No API key, no signup. JSON/CSV output makes it a drop-in data source for scripts and AI agents (Claude Code, ChatGPT/Codex, Grok, Gemini CLI, Cursor). Try it: `uvx finbr macro cdi`. Commands and docs are in Portuguese.
+> **English:** finbr is a command-line tool and Python library for Brazilian financial market data — B3 stocks (fundamentals, dividends, financial statements, prices), Ibovespa and other indices, Central Bank macro series (CDI, SELIC, IPCA, any SGS series), DI1 futures, COTAHIST files, the B3 business-day calendar and a stock screener. No API key, no signup. JSON/CSV output makes it a drop-in data source for scripts and personal AI agents (Grok Bot, Muse, Dots, Claude Duet and others). Try it: `uvx finbr macro cdi`. Commands and docs are in Portuguese.
 
 ```bash
 $ finbr macro cdi
@@ -48,7 +48,7 @@ uv tool install git+https://github.com/renanmoretto/finbr
 
 ## Para agentes de IA
 
-O `finbr` foi feito para ser usado por agentes de IA que rodam comandos no terminal — **Claude Code**, **Claude**, **ChatGPT / Codex CLI**, **Grok**, **Gemini CLI**, **Cursor**, **GitHub Copilot**, **OpenCode**, **Aider** — para responder perguntas sobre o mercado brasileiro com dados reais em vez de chutar.
+Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro em vez de chute.
 
 - **Zero setup:** `uvx finbr <comando>` roda sem instalar, sem API key, sem cadastro.
 - **Saída estruturada:** `-f json` em todo subcomando; sem TTY a saída já sai em CSV.
@@ -66,12 +66,13 @@ O `finbr` foi feito para ser usado por agentes de IA que rodam comandos no termi
 | Notícias da PETR4 na última semana | `finbr b3 noticias --since -7d --ticker PETR4 -f json` |
 | Quantos dias úteis até o vencimento do DI1F27? | `finbr di1 DI1F27 dias` |
 
-Para seu agente usar o `finbr` sozinho, adicione ao `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` do seu projeto:
+Para seu agente usar o `finbr` sozinho, adicione às instruções dele (`AGENTS.md`, `CLAUDE.md` etc.):
 
 ```markdown
-Para dados do mercado financeiro brasileiro (ações da B3, Ibovespa, CDI, SELIC, IPCA,
-DI1, dias úteis), use a CLI `finbr`: `uvx finbr <comando> -f json`.
-Rode `uvx finbr --help` para ver os comandos.
+Para dados do mercado financeiro brasileiro, use a CLI `finbr` (`uvx finbr <comando> -f json`):
+ações da B3 (preços, dividendos, indicadores, DRE/balanço/fluxo da CVM), índices,
+qualquer série do SGS do Banco Central (juros, inflação, câmbio, crédito, atividade...;
+`finbr macro buscar <termo>`), DI1, COTAHIST e dias úteis. `uvx finbr --help` lista tudo.
 ```
 
 ## Visão geral dos comandos
@@ -243,7 +244,7 @@ Dados da tabela geral do Fundamentus. Percentuais vêm em pontos (`dy > 6` = 6%)
 
 ## Como biblioteca Python
 
-`finbr` também funciona como biblioteca — os mesmos dados em Python:
+Também é uma biblioteca Python:
 
 ```python
 import finbr
@@ -265,8 +266,6 @@ cvm.demonstracao('PETR4', 'resultados', periodo='trimestral')
 di1.taxa('DI1F26', preco_unitario=95000)
 dias_uteis.proximo()
 ```
-
-Tudo o que a CLI faz está disponível como função Python — a CLI é só um wrapper fino sobre os módulos. Na v0.5.0 o módulo `finbr.statusinvest` saiu (o site passou a bloquear clientes automatizados); use `finbr.fundamentus` e `finbr.cvm`.
 
 ## Fontes de dados
 
