@@ -1,22 +1,24 @@
-import re
-import requests
 import datetime
+import logging
+import re
+
+import requests
+from bs4 import BeautifulSoup
 from unidecode import unidecode
 
-from bs4 import BeautifulSoup
+from .._http import USER_AGENT
 
 
 URL = 'https://fundamentus.com.br'
 
+logger = logging.getLogger(__name__)
+
 
 def _request(url: str) -> requests.Response:
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-    }
-
-    response = requests.get(url, headers=headers, timeout=30)
+    logger.debug('fundamentus: GET %s', url)
+    response = requests.get(url, headers={'User-Agent': USER_AGENT}, timeout=30)
+    logger.debug('fundamentus: %s -> %s (%d bytes)', url, response.status_code, len(response.content))
     response.raise_for_status()
-
     return response
 
 
