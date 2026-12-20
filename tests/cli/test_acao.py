@@ -130,7 +130,7 @@ class TestAcaoCli(unittest.TestCase):
         assert 'um ticker' in r.output
 
     def test_um_ticker_sem_verbo_continua_resumo(self):
-        with mock.patch('finbr.statusinvest.acao.detalhes', return_value={'nome': 'X'}) as m:
+        with mock.patch('finbr.fundamentus.detalhes', return_value={'nome': 'X'}) as m:
             r = self.runner.invoke(app, ['acao', '-f', 'csv', 'aaaa3'])
         assert r.exit_code == 0, r.output
         m.assert_called_once_with('AAAA3')

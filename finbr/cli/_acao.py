@@ -108,7 +108,7 @@ def _root(
         if len(tickers) > 1:
             emit(comparacao(tickers), fmt=fmt, output=output, title=' x '.join(tickers))
             return
-        data = si_acao.detalhes(tickers[0])
+        data = fundamentus.detalhes(tickers[0])
         emit(data, fmt=fmt, output=output, title=f'{tickers[0]} — resumo')
 
 
@@ -144,15 +144,11 @@ def _resolve(
 @app.command(help='Detalhes / dados gerais da empresa.')
 def info(
     ctx: typer.Context,
-    fonte: str = typer.Option('statusinvest', '--fonte', help='statusinvest | fundamentus'),
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    if fonte == 'fundamentus':
-        data = fundamentus.detalhes(ticker)
-    else:
-        data = si_acao.detalhes(ticker)
+    data = fundamentus.detalhes(ticker)
     emit(data, fmt=fmt, output=output, title=f'{ticker} — info')
 
 
@@ -170,15 +166,11 @@ def multiplos(
 @app.command(help='Dividendos pagos.')
 def dividendos(
     ctx: typer.Context,
-    fonte: str = typer.Option('statusinvest', '--fonte', help='statusinvest | fundamentus'),
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    if fonte == 'fundamentus':
-        data = fundamentus.proventos(ticker)
-    else:
-        data = si_acao.dividendos(ticker)
+    data = fundamentus.proventos(ticker)
     emit(data, fmt=fmt, output=output, title=f'{ticker} — dividendos')
 
 
