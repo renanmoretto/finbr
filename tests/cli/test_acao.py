@@ -6,6 +6,7 @@ import pandas as pd
 import typer
 from typer.testing import CliRunner
 
+from finbr import cvm
 from finbr.cli import app
 from finbr.cli._acao import _parse_tickers, tabela_precos
 
@@ -99,3 +100,30 @@ class TestAcaoCli(unittest.TestCase):
             r = self.runner.invoke(app, ['acao', '-f', 'csv', 'aaaa3'])
         assert r.exit_code == 0, r.output
         m.assert_called_once_with('AAAA3')
+
+    def test_resultados_cvm(self):
+        df = pd.DataFrame([['PETR4', '2024-12-31', '3.01', 'Receita', 1.0]], columns=cvm.COLUNAS)
+        with mock.patch('finbr.cvm.demonstracao', return_value=df) as m:
+            r = self.runner.invoke(
+                app,
+                [
+                    'acao',
+                    'petr4',
+                    'resultados',
+                    '--periodo',
+                    'trimestral',
+                    '--individual',
+                    '-f',
+                    'csv',
+                ],
+            )
+        assert r.exit_code == 0, r.output
+        assert m.call_args.args == ('PETR4', 'resultados', 'trimestral', None, None)
+        assert m.call_args.kwargs == {'consolidado': False, 'completo': False}
+        assert r.output.splitlines()[0] == 'ticker,data,conta,descricao,valor'
+
+    def test_balanco_vazio_rejeita(self):
+        with mock.patch('finbr.cvm.demonstracao', return_value=pd.DataFrame(columns=cvm.COLUNAS)):
+            r = self.runner.invoke(app, ['acao', 'PETR4', 'balanco', '--ano-inicio', '2005'])
+        assert r.exit_code == 2
+        assert 'sem balanço' in r.output

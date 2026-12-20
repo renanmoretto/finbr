@@ -1,0 +1,231 @@
+"""Demonstrações financeiras de companhias abertas a partir dos dados abertos da CVM.
+
+Fonte: https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ (DFP anual, ITR trimestral, FCA cadastro).
+"""
+
+from __future__ import annotations
+
+import datetime
+import io
+import logging
+import zipfile
+from typing import Literal
+
+import pandas as pd
+import requests
+
+from .. import _cache
+from .._http import USER_AGENT
+
+_URL = 'https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC'
+_DIA = 24 * _cache.HORA
+
+logger = logging.getLogger(__name__)
+
+Tipo = Literal['resultados', 'balanco', 'fluxo']
+Periodo = Literal['anual', 'trimestral']
+
+DEMONSTRACOES: dict[str, tuple[list[str], bool]] = {
+    'resultados': (['DRE'], False),
+    'balanco': (['BPA', 'BPP'], True),
+    'fluxo': (['DFC_MI', 'DFC_MD'], False),
+}
+
+COLUNAS = ['ticker', 'data', 'conta', 'descricao', 'valor']
+
+
+def _ttl(ano: int) -> float:
+    return _DIA if ano >= datetime.date.today().year - 1 else 30 * _DIA
+
+
+def _download(url: str) -> bytes:
+    logger.info('cvm: baixando %s', url)
+    response = requests.get(url, headers={'User-Agent': USER_AGENT}, timeout=300)
+    if response.status_code == 404:
+        raise FileNotFoundError(url)
+    response.raise_for_status()
+    logger.debug('cvm: %s (%d bytes)', url, len(response.content))
+    return response.content
+
+
+def _zip(doc: str, ano: int) -> zipfile.ZipFile | None:
+    nome = f'{doc.lower()}_cia_aberta_{ano}.zip'
+    url = f'{_URL}/{doc}/DADOS/{nome}'
+    try:
+        conteudo = _cache.obter(f'cvm/{nome}', _ttl(ano), lambda: _download(url))
+    except FileNotFoundError:
+        logger.debug('cvm: %s não existe', url)
+        return None
+    return zipfile.ZipFile(io.BytesIO(conteudo))
+
+
+def _ler_csv(z: zipfile.ZipFile, nome: str) -> pd.DataFrame:
+    with z.open(nome) as f:
+        df = pd.read_csv(f, sep=';', encoding='latin-1', dtype=str)
+    logger.debug('cvm: %s com %d linhas', nome, len(df))
+    return df
+
+
+def empresa(ticker: str) -> dict:
+    """CNPJ e nome da companhia de um ticker, pelo cadastro de valores mobiliários do FCA."""
+    ticker = ticker.strip().upper()
+    hoje = datetime.date.today()
+    for ano in (hoje.year, hoje.year - 1):
+        z = _zip('FCA', ano)
+        if z is None:
+            continue
+        df = _ler_csv(z, f'fca_cia_aberta_valor_mobiliario_{ano}.csv')
+        codigos = df['Codigo_Negociacao'].fillna('').str.strip().str.upper()
+        linhas = df[codigos == ticker]
+        if linhas.empty:
+            linhas = df[codigos.str[:4] == ticker[:4]]
+        if not linhas.empty:
+            linha = linhas.iloc[-1]
+            logger.debug('cvm: %s -> %s (FCA %d)', ticker, linha['CNPJ_Companhia'], ano)
+            return {'cnpj': linha['CNPJ_Companhia'], 'nome': linha['Nome_Empresarial']}
+    raise ValueError(f'ticker {ticker} não encontrado no cadastro da CVM (FCA)')
+
+
+def _bruto(
+    cnpj: str, siglas: list[str], docs: list[str], anos: range, consolidado: bool
+) -> pd.DataFrame:
+    sufixo = 'con' if consolidado else 'ind'
+    frames = []
+    for ano in anos:
+        for doc in docs:
+            z = _zip(doc, ano)
+            if z is None:
+                continue
+            nomes = set(z.namelist())
+            for sigla in siglas:
+                nome = f'{doc.lower()}_cia_aberta_{sigla}_{sufixo}_{ano}.csv'
+                if nome not in nomes:
+                    continue
+                df = _ler_csv(z, nome)
+                df = df[df['CNPJ_CIA'] == cnpj]
+                if not df.empty:
+                    frames.append(df.assign(DOC=doc, SIGLA=sigla))
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True)
+
+
+def _limpa(df: pd.DataFrame, siglas: list[str], completo: bool) -> pd.DataFrame:
+    df = df[df['ORDEM_EXERC'] == 'ÚLTIMO']
+
+    if siglas == ['DFC_MI', 'DFC_MD']:
+        usada = 'DFC_MI' if (df['SIGLA'] == 'DFC_MI').any() else 'DFC_MD'
+        df = df[df['SIGLA'] == usada]
+        logger.debug('cvm: fluxo de caixa pelo método %s', usada)
+
+    versao = df['VERSAO'].astype(int)
+    df = df[versao == versao.groupby([df['DOC'], df['DT_REFER']]).transform('max')]
+
+    if not completo:
+        df = df[df['ST_CONTA_FIXA'] == 'S']
+
+    valor = pd.to_numeric(df['VL_CONTA'], errors='coerce')
+    escala = df['ESCALA_MOEDA'].map({'MIL': 1000.0, 'UNIDADE': 1.0}).fillna(1.0)
+    por_acao = df['CD_CONTA'].str.startswith('3.99')
+    datas = {'DT_FIM_EXERC': pd.to_datetime(df['DT_FIM_EXERC'])}
+    if 'DT_INI_EXERC' in df.columns:
+        datas['DT_INI_EXERC'] = pd.to_datetime(df['DT_INI_EXERC'])
+    return df.assign(valor=valor.where(por_acao, valor * escala), **datas)
+
+
+def _meses(inicio: pd.Timestamp, fim: pd.Timestamp) -> int:
+    return (fim.year - inicio.year) * 12 + fim.month - inicio.month + 1
+
+
+def _trimestres(df: pd.DataFrame) -> pd.DataFrame:
+    """Converte fluxos acumulados no ano (ITR 3M/6M/9M + DFP 12M) em valores de cada trimestre."""
+    acumulado = df[
+        df['DT_INI_EXERC']
+        == df.groupby(['CD_CONTA', 'DT_FIM_EXERC'])['DT_INI_EXERC'].transform('min')
+    ]
+    acumulado = acumulado.sort_values(['CD_CONTA', 'DT_INI_EXERC', 'DT_FIM_EXERC'])
+
+    grupo = acumulado.groupby(['CD_CONTA', 'DT_INI_EXERC'])
+    anterior_valor = grupo['valor'].shift()
+    anterior_fim = grupo['DT_FIM_EXERC'].shift()
+
+    meses_ytd = [_meses(i, f) for i, f in zip(acumulado['DT_INI_EXERC'], acumulado['DT_FIM_EXERC'])]
+    meses_gap = [
+        None if pd.isna(a) else _meses(a + pd.Timedelta(days=1), f)
+        for a, f in zip(anterior_fim, acumulado['DT_FIM_EXERC'])
+    ]
+    primeiro = anterior_fim.isna()
+    valido = [
+        (p and m == 3) or (not p and g == 3) for p, m, g in zip(primeiro, meses_ytd, meses_gap)
+    ]
+
+    acumulado = acumulado.assign(
+        valor=acumulado['valor'].where(primeiro, acumulado['valor'] - anterior_valor)
+    )
+    descartados = len(acumulado) - sum(valido)
+    if descartados:
+        logger.debug(
+            'cvm: %d linhas sem trimestre anterior para descontar, descartadas', descartados
+        )
+    return acumulado[valido]
+
+
+def demonstracao(
+    ticker: str,
+    tipo: Tipo,
+    periodo: Periodo = 'anual',
+    ano_inicio: int | None = None,
+    ano_fim: int | None = None,
+    consolidado: bool = True,
+    completo: bool = False,
+) -> pd.DataFrame:
+    """Demonstração financeira de uma companhia aberta, em reais, formato longo.
+
+    tipo: resultados (DRE) | balanco (BPA + BPP) | fluxo (DFC, método indireto ou direto).
+    periodo: anual (DFP) ou trimestral (ITR; o 4º trimestre de DRE e DFC é DFP menos 9 meses).
+    Default: ano corrente e os 5 anteriores no anual, e os 2 anteriores no trimestral. Só contas padronizadas da CVM, a menos
+    que completo=True. Consolidado, com fallback para individual quando a companhia não consolida.
+    Colunas: ticker, data, conta, descricao, valor.
+    """
+    if tipo not in DEMONSTRACOES:
+        raise ValueError(f'tipo inválido: {tipo!r}. Use: {", ".join(DEMONSTRACOES)}')
+    if periodo not in ('anual', 'trimestral'):
+        raise ValueError(f'periodo inválido: {periodo!r}. Use: anual | trimestral')
+
+    ticker = ticker.strip().upper()
+    ano_fim = ano_fim or datetime.date.today().year
+    if ano_inicio is None:
+        ano_inicio = ano_fim - (5 if periodo == 'anual' else 2)
+    anos = range(ano_inicio, ano_fim + 1)
+    docs = ['DFP'] if periodo == 'anual' else ['DFP', 'ITR']
+    siglas, estoque = DEMONSTRACOES[tipo]
+
+    emp = empresa(ticker)
+    logger.debug(
+        'cvm: %s %s %s %d-%d (%s)', ticker, tipo, periodo, ano_inicio, ano_fim, emp['nome']
+    )
+
+    bruto = _bruto(emp['cnpj'], siglas, docs, anos, consolidado)
+    if bruto.empty and consolidado:
+        logger.info('cvm: %s sem demonstração consolidada, usando a individual', ticker)
+        bruto = _bruto(emp['cnpj'], siglas, docs, anos, consolidado=False)
+    if bruto.empty:
+        return pd.DataFrame(columns=COLUNAS)
+
+    df = _limpa(bruto, siglas, completo)
+    if not estoque and periodo == 'trimestral':
+        df = _trimestres(df)
+
+    df = df.drop_duplicates(['DT_FIM_EXERC', 'CD_CONTA'], keep='last')
+    out = pd.DataFrame(
+        {
+            'ticker': ticker,
+            'data': df['DT_FIM_EXERC'].dt.date.astype(str),
+            'conta': df['CD_CONTA'],
+            'descricao': df['DS_CONTA'],
+            'valor': df['valor'],
+        }
+    )
+    out = out.sort_values(['data', 'conta']).reset_index(drop=True)
+    logger.debug('cvm: %s %s -> %d linhas', ticker, tipo, len(out))
+    return out

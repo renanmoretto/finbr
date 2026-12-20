@@ -10,14 +10,14 @@ não aceita lista separada por espaço porque o token seguinte é o verbo.
 from __future__ import annotations
 
 import logging
+from enum import Enum
 from pathlib import Path
 from typing import Optional
 
 import pandas as pd
 import typer
 
-from .. import _yf, fundamentus
-from ..statusinvest import acao as si_acao
+from .. import _yf, cvm, fundamentus
 from ._dates import parse_date
 from ._output import Format, emit
 
@@ -138,46 +138,115 @@ def dividendos(
     emit(data, fmt=fmt, output=output, title=f'{ticker} — dividendos')
 
 
-@app.command(help='Demonstração de resultados (DRE).')
+class Periodo(str, Enum):
+    anual = 'anual'
+    trimestral = 'trimestral'
+
+
+def _demonstracao(
+    ctx: typer.Context,
+    tipo: str,
+    titulo: str,
+    periodo: Periodo,
+    ano_inicio: Optional[int],
+    ano_fim: Optional[int],
+    completo: bool,
+    individual: bool,
+    fmt: Format,
+    output: Optional[Path],
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    data = cvm.demonstracao(
+        ticker,
+        tipo,  # type: ignore[arg-type]
+        periodo.value,  # type: ignore[arg-type]
+        ano_inicio,
+        ano_fim,
+        consolidado=not individual,
+        completo=completo,
+    )
+    if data.empty:
+        raise typer.BadParameter(f'sem {titulo} na CVM para {ticker} no período pedido')
+    emit(data, fmt=fmt, output=output, title=f'{ticker} — {titulo} ({periodo.value}, CVM)')
+
+
+_PERIODO = typer.Option(
+    Periodo.anual, '--periodo', help='anual (DFP) | trimestral (ITR; baixa ~30 MB por ano).'
+)
+_ANO_INICIO = typer.Option(
+    None, '--ano-inicio', help='Default: 5 anos atrás (anual) ou 2 anos atrás (trimestral).'
+)
+_ANO_FIM = typer.Option(None, '--ano-fim', help='Default: ano corrente.')
+_COMPLETO = typer.Option(
+    False, '--completo', help='Inclui contas abertas pela empresa, além das padronizadas da CVM.'
+)
+_INDIVIDUAL = typer.Option(False, '--individual', help='Demonstração individual (controladora).')
+
+
+@app.command(help='Demonstração de resultados (DRE), dados da CVM, em reais.')
 def resultados(
     ctx: typer.Context,
-    periodo: str = typer.Option('trimestral', '--periodo', help='trimestral | anual'),
-    ano_inicio: Optional[int] = typer.Option(None, '--ano-inicio'),
-    ano_fim: Optional[int] = typer.Option(None, '--ano-fim'),
+    periodo: Periodo = _PERIODO,
+    ano_inicio: Optional[int] = _ANO_INICIO,
+    ano_fim: Optional[int] = _ANO_FIM,
+    completo: bool = _COMPLETO,
+    individual: bool = _INDIVIDUAL,
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = si_acao.resultados(ticker, ano_inicio, ano_fim, periodo)  # type: ignore[arg-type]
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — resultados ({periodo})')
+    _demonstracao(
+        ctx,
+        'resultados',
+        'resultados',
+        periodo,
+        ano_inicio,
+        ano_fim,
+        completo,
+        individual,
+        fmt,
+        output,
+    )
 
 
-@app.command(help='Balanço patrimonial.')
+@app.command(help='Balanço patrimonial (ativo e passivo), dados da CVM, em reais.')
 def balanco(
     ctx: typer.Context,
-    periodo: str = typer.Option('trimestral', '--periodo'),
-    ano_inicio: Optional[int] = typer.Option(None, '--ano-inicio'),
-    ano_fim: Optional[int] = typer.Option(None, '--ano-fim'),
+    periodo: Periodo = _PERIODO,
+    ano_inicio: Optional[int] = _ANO_INICIO,
+    ano_fim: Optional[int] = _ANO_FIM,
+    completo: bool = _COMPLETO,
+    individual: bool = _INDIVIDUAL,
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = si_acao.balanco(ticker, ano_inicio, ano_fim, periodo)  # type: ignore[arg-type]
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — balanço ({periodo})')
+    _demonstracao(
+        ctx, 'balanco', 'balanço', periodo, ano_inicio, ano_fim, completo, individual, fmt, output
+    )
 
 
-@app.command(help='Fluxo de caixa.')
+@app.command(help='Fluxo de caixa (DFC), dados da CVM, em reais.')
 def fluxo(
     ctx: typer.Context,
-    periodo: str = typer.Option('trimestral', '--periodo'),
-    ano_inicio: Optional[int] = typer.Option(None, '--ano-inicio'),
-    ano_fim: Optional[int] = typer.Option(None, '--ano-fim'),
+    periodo: Periodo = _PERIODO,
+    ano_inicio: Optional[int] = _ANO_INICIO,
+    ano_fim: Optional[int] = _ANO_FIM,
+    completo: bool = _COMPLETO,
+    individual: bool = _INDIVIDUAL,
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = si_acao.fluxo_de_caixa(ticker, ano_inicio, ano_fim, periodo)  # type: ignore[arg-type]
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — fluxo de caixa ({periodo})')
+    _demonstracao(
+        ctx,
+        'fluxo',
+        'fluxo de caixa',
+        periodo,
+        ano_inicio,
+        ano_fim,
+        completo,
+        individual,
+        fmt,
+        output,
+    )
 
 
 @app.command(help='Histórico de preços (Yahoo Finance). Aceita vários tickers: PETR4,VALE3.')
