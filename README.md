@@ -13,9 +13,9 @@ $ finbr acao PETR4
 ┏━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ campo                ┃ valor                                     ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ nome                 │ PETROBRAS PN                              │
-│ preco                │ 38.42                                     │
-│ valor_de_mercado     │ 501,000,000,000                           │
+│ papel                │ PETR4                                     │
+│ cotacao              │ 40.69                                     │
+│ setor                │ Petróleo, Gás e Biocombustíveis           │
 │ ...                  │ ...                                       │
 └──────────────────────┴───────────────────────────────────────────┘
 ```
@@ -61,7 +61,8 @@ O `finbr` foi feito para ser usado por agentes de IA que rodam comandos no termi
 | Quanto valem R$ 1000 de jan/2020 corrigidos pelo IPCA? | `finbr macro corrigir 1000 --de 2020-01 -f json` |
 | IPCA acumulado em 12 meses | `finbr macro acumulado ipca -f json` |
 | Ações com P/L < 10 e dividend yield > 6% | `finbr screener -w "p_l > 0 and p_l < 10 and dy > 6" --sort dy --desc -f json` |
-| Compare PETR4, VALE3 e ITUB4 | `finbr comparar PETR4 VALE3 ITUB4 -f json` |
+| DRE anual da PETR4 (CVM) | `finbr acao PETR4 resultados -f json` |
+| Fechamento de PETR4, VALE3 e ITUB4 no último ano | `finbr acao PETR4,VALE3,ITUB4 precos --since -1y -f csv` |
 | Notícias da PETR4 na última semana | `finbr b3 noticias --since -7d --ticker PETR4 -f json` |
 | Quantos dias úteis até o vencimento do DI1F27? | `finbr di1 DI1F27 dias` |
 
@@ -76,7 +77,7 @@ Rode `uvx finbr --help` para ver os comandos.
 ## Visão geral dos comandos
 
 ```
-finbr acao <ticker> [verbo]   — info, multiplos, dividendos, resultados, balanco, fluxo, precos, ...
+finbr acao <ticker> [verbo]   — info, dividendos, resultados, balanco, fluxo, precos, ...
 finbr indice <nome> [verbo]   — precos, composicao
 finbr macro <verbo>           — cdi, selic, ipca, acumulado, corrigir, serie, buscar, info
 finbr di1 <ticker> <verbo>    — vencimento, dias, taxa, pu, dv01
@@ -85,7 +86,6 @@ finbr b3 noticias             — plantão de notícias
 finbr dus <verbo>             — calendário de dias úteis (B3)
 finbr cache <verbo>           — info, limpar (cache em disco)
 finbr screener                — screener de ações
-finbr comparar <tickers...>   — indicadores de várias ações lado a lado
 ```
 
 Todo comando aceita `--help`. Por exemplo: `finbr acao --help`, `finbr macro ipca --help`.
@@ -130,7 +130,7 @@ finbr dus delta today -n -5
 
 ## Cache
 
-Downloads de COTAHIST e séries do SGS ficam em cache em disco, então repetir um comando é instantâneo.
+Downloads de COTAHIST, séries do SGS e arquivos da CVM ficam em cache em disco, então repetir um comando é instantâneo.
 
 ```bash
 finbr cache info                         # onde está e quanto ocupa
@@ -139,7 +139,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ```
 
 - Diretório: `~/.cache/finbr` (ou `$XDG_CACHE_HOME/finbr`; `FINBR_CACHE_DIR` sobrescreve).
-- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h.
+- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos).
 - Vale também para o uso como biblioteca (`sgs.get`, `cotahist.get`, `cotahist.get_ano`).
 
 ## Exemplos
@@ -147,21 +147,21 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ### Ações
 
 ```bash
-finbr acao PETR4                         # resumo rápido (preço, MV, segmento, etc.)
-finbr acao PETR4 multiplos               # múltiplos históricos
-finbr acao PETR4 dividendos              # histórico de dividendos
-finbr acao PETR4 dividendos --fonte fundamentus
-finbr acao PETR4 resultados --periodo anual --ano-inicio 2018
-finbr acao PETR4 balanco                 # balanço patrimonial
-finbr acao PETR4 fluxo                   # fluxo de caixa
+finbr acao PETR4                         # resumo: cotação, setor, múltiplos, balanço resumido (Fundamentus)
+finbr acao PETR4 dividendos              # histórico de proventos (Fundamentus)
+finbr acao PETR4 resultados              # DRE anual dos últimos anos (CVM)
+finbr acao PETR4 resultados --periodo trimestral --ano-inicio 2024
+finbr acao PETR4 balanco                 # balanço patrimonial (CVM)
+finbr acao PETR4 fluxo --individual      # fluxo de caixa da controladora (CVM)
+finbr acao PETR4 resultados --completo   # inclui contas abertas pela empresa
 finbr acao PETR4 precos --since -1y      # preços do último ano (Yahoo)
 finbr acao PETR4,VALE3,ITUB4 precos      # fechamento de vários tickers, um por coluna
 finbr acao PETR4,VALE3 precos --campo volume
-finbr comparar PETR4 VALE3 ITUB4         # indicadores lado a lado
-finbr comparar PETR4 VALE3 -c p_l,p_vp,dy,roe
 ```
 
-Vários tickers vão separados por vírgula em `finbr acao` (o token seguinte é o verbo) e por espaço em `finbr comparar`.
+Vários tickers vão separados por vírgula (o token seguinte é o verbo) e só valem para `precos`.
+
+`resultados`, `balanco` e `fluxo` vêm dos dados abertos da CVM (DFP anual e ITR trimestral), exatamente como a empresa entregou: valores em reais, formato longo (`ticker, data, conta, descricao, valor`), com o plano de contas padronizado da CVM (`3.01` receita, `3.11` lucro, `1` ativo total, `6.01` caixa operacional...). Consolidado por padrão, com fallback para o individual. No trimestral, os valores de DRE e fluxo são do próprio trimestre (o 4º é o ano menos os 9 meses). O primeiro uso baixa os arquivos da CVM (~13 MB por ano no anual, ~30 MB no trimestral); depois fica em cache.
 
 ### Índices
 
@@ -179,8 +179,9 @@ finbr macro cdi --diario                 # CDI diário
 finbr macro selic
 finbr macro ipca --since -5y             # IPCA mensal dos últimos 5 anos
 finbr macro serie 12 --since 2024-01-01  # série SGS arbitrária
-finbr macro buscar inflacao              # buscar séries SGS
-finbr macro info 433                     # metadados da série
+finbr macro buscar inflacao              # buscar séries SGS (populares + catálogo de dados abertos do BCB)
+finbr macro buscar 433                   # código numérico vai direto à série
+finbr macro info 433                     # nome, periodicidade, unidade e último valor
 ```
 
 Acumulado e correção de valores (`ipca`, `igpm`, `inpc`, `cdi`, `selic`):
@@ -231,14 +232,14 @@ finbr dus feriados 2024                  # feriados do ano
 finbr screener --limit 20                # 20 primeiras linhas
 finbr screener -o screener.csv           # exporta tudo
 finbr screener --where "p_l > 0 and p_l < 10 and dy > 6" --sort dy --desc
-finbr screener -w "roe > 15" -w 'sectorname == "Financeiro e Outros"' -c ticker,price,p_l,roe
+finbr screener -w "roe > 15" -w "liquidez_2meses > 1e7" -c ticker,price,p_l,roe
 ```
 
 - `-w, --where EXPR` — filtro sobre as colunas; pode repetir (combinados com AND).
 - `-s, --sort COL` / `--desc` — ordenação.
 - `-c, --colunas A,B,C` — colunas exibidas.
 
-Percentuais vêm em pontos (`dy > 6` = 6%). Principais colunas: `ticker`, `price`, `p_l`, `p_vp`, `dy`, `roe`, `roic`, `margemliquida`, `dividaliquidaebit`, `liquidezmediadiaria`, `valormercado`, `sectorname`.
+Dados da tabela geral do Fundamentus. Percentuais vêm em pontos (`dy > 6` = 6%); valores ausentes vêm como 0. Colunas: `ticker`, `price`, `p_l`, `p_vp`, `psr`, `dy`, `p_ativo`, `p_cap_giro`, `p_ebit`, `p_ativ_circ_liq`, `ev_ebit`, `ev_ebitda`, `margem_bruta`, `margem_ebit`, `margem_liquida`, `liquidez_corrente`, `roic`, `roe`, `liquidez_2meses`, `patrimonio_liquido`, `div_liq_patrimonio`, `cresc_receita_5a`.
 
 ## Como biblioteca Python
 
@@ -253,19 +254,23 @@ finbr.ipca()                             # pd.DataFrame
 
 from finbr import sgs, dias_uteis
 from finbr.b3 import di1, indices, cotahist, plantao_noticias
-from finbr.statusinvest import acao
-from finbr import fundamentus
+from finbr import cvm, fundamentus
 
 sgs.get(12, data_inicio='2024-01-01')
 finbr.correcao.acumulado('ipca')         # IPCA 12 meses
 finbr.correcao.corrigir(1000, 'ipca', '2020-01-01')
 indices.preco_historico('IBOV', ano_inicio=2020)
-acao.detalhes('PETR4')
+fundamentus.detalhes('PETR4')
+cvm.demonstracao('PETR4', 'resultados', periodo='trimestral')
 di1.taxa('DI1F26', preco_unitario=95000)
 dias_uteis.proximo()
 ```
 
-Tudo o que a CLI faz está disponível como função Python — a CLI é só um wrapper fino sobre os módulos. Os módulos exportados são os mesmos da v0.2.x, sem mudanças que quebrem código existente.
+Tudo o que a CLI faz está disponível como função Python — a CLI é só um wrapper fino sobre os módulos. Na v0.5.0 o módulo `finbr.statusinvest` saiu (o site passou a bloquear clientes automatizados); use `finbr.fundamentus` e `finbr.cvm`.
+
+## Fontes de dados
+
+O `finbr` não hospeda dados: cada comando busca na fonte pública e devolve o resultado. Os dados pertencem às suas fontes — B3, Banco Central do Brasil (SGS e dados abertos), CVM (dados abertos), Fundamentus e Yahoo Finance — e o projeto não tem vínculo com nenhuma delas. Use com moderação e respeite os termos de uso de cada fonte. As requisições se identificam como `finbr/<versão>` no User-Agent. Nada aqui é recomendação de investimento.
 
 ## Licença
 
