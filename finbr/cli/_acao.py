@@ -127,17 +127,6 @@ def info(
     emit(data, fmt=fmt, output=output, title=f'{ticker} — info')
 
 
-@app.command(help='Múltiplos / indicadores históricos.')
-def multiplos(
-    ctx: typer.Context,
-    fmt: Format = typer.Option(Format.auto, '--format', '-f'),
-    output: Optional[Path] = typer.Option(None, '--output', '-o'),
-) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = si_acao.multiplos(ticker)
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — múltiplos')
-
-
 @app.command(help='Dividendos pagos.')
 def dividendos(
     ctx: typer.Context,
