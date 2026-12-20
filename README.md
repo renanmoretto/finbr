@@ -66,14 +66,7 @@ Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro e
 | Notícias da PETR4 na última semana | `finbr b3 noticias --since -7d --ticker PETR4 -f json` |
 | Quantos dias úteis até o vencimento do DI1F27? | `finbr di1 DI1F27 dias` |
 
-Para seu agente usar o `finbr` sozinho, adicione às instruções dele (`AGENTS.md`, `CLAUDE.md` etc.):
-
-```markdown
-Para dados do mercado financeiro brasileiro, use a CLI `finbr` (`uvx finbr <comando> -f json`):
-ações da B3 (preços, dividendos, indicadores, DRE/balanço/fluxo da CVM), índices,
-qualquer série do SGS do Banco Central (juros, inflação, câmbio, crédito, atividade...;
-`finbr macro buscar <termo>`), DI1, COTAHIST e dias úteis. `uvx finbr --help` lista tudo.
-```
+Para usar, mande o link deste repositório para o seu agente e peça para ele usar o `finbr`.
 
 ## Visão geral dos comandos
 
