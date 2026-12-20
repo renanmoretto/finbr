@@ -25,37 +25,12 @@ logger = logging.getLogger(__name__)
 
 app = typer.Typer(no_args_is_help=True)
 
-_COLUNAS_ID = ['companyid', 'segmentid', 'sectorid', 'subsectorid']
 _OHLCV = ['Open', 'High', 'Low', 'Close', 'Volume']
 
 
 def _parse_tickers(valores: list[str]) -> list[str]:
     tickers = [t.strip().upper() for v in valores for t in v.split(',') if t.strip()]
     return list(dict.fromkeys(tickers))
-
-
-def comparacao(tickers: list[str], campos: str | None = None) -> pd.DataFrame:
-    """Indicadores lado a lado: uma linha por campo, uma coluna por ticker."""
-    df = pd.DataFrame(si_acao.screener()).set_index('ticker').drop(columns=_COLUNAS_ID)
-    logger.debug('comparacao: %d tickers no screener, pedidos %s', len(df), tickers)
-
-    faltando = [t for t in tickers if t not in df.index]
-    if faltando:
-        raise typer.BadParameter(f'ticker(s) não encontrado(s): {", ".join(faltando)}')
-
-    if campos is not None:
-        selecionados = [c.strip() for c in campos.split(',') if c.strip()]
-        invalidos = [c for c in selecionados if c not in df.columns]
-        if invalidos:
-            raise typer.BadParameter(
-                f'campo(s) inexistente(s): {", ".join(invalidos)}. '
-                f'Disponíveis: {", ".join(df.columns)}'
-            )
-        df = df[selecionados]
-
-    out = df.loc[tickers].T
-    out.columns.name = None
-    return out.rename_axis('campo').reset_index()
 
 
 def tabela_precos(df: pd.DataFrame, tickers: list[str], campo: str = 'Close') -> pd.DataFrame:
@@ -106,8 +81,9 @@ def _root(
 
     if ctx.invoked_subcommand is None:
         if len(tickers) > 1:
-            emit(comparacao(tickers), fmt=fmt, output=output, title=' x '.join(tickers))
-            return
+            raise typer.BadParameter(
+                'sem verbo, `finbr acao` aceita um ticker só; vários tickers valem para `precos`'
+            )
         data = fundamentus.detalhes(tickers[0])
         emit(data, fmt=fmt, output=output, title=f'{tickers[0]} — resumo')
 
@@ -135,8 +111,7 @@ def _resolve(
     tickers, final_fmt, final_out = _resolve_multi(ctx, fmt, output)
     if len(tickers) > 1:
         raise typer.BadParameter(
-            f'`{ctx.info_name}` aceita um ticker só; vários tickers valem para `precos` '
-            'e para `finbr comparar`'
+            f'`{ctx.info_name}` aceita um ticker só; vários tickers valem para `precos`'
         )
     return tickers[0], final_fmt, final_out
 
@@ -268,15 +243,3 @@ def apresentacoes(
     ticker, fmt, output = _resolve(ctx, fmt, output)
     data = fundamentus.apresentacoes(ticker)
     emit(data, fmt=fmt, output=output, title=f'{ticker} — apresentações')
-
-
-def comparar(
-    tickers: list[str] = typer.Argument(..., help='Tickers, ex. PETR4 VALE3 ITUB4.'),
-    campos: Optional[str] = typer.Option(
-        None, '--campos', '-c', help='Campos a comparar, separados por vírgula.'
-    ),
-    fmt: Format = typer.Option(Format.auto, '--format', '-f'),
-    output: Optional[Path] = typer.Option(None, '--output', '-o'),
-) -> None:
-    lista = _parse_tickers(tickers)
-    emit(comparacao(lista, campos), fmt=fmt, output=output, title=' x '.join(lista))
