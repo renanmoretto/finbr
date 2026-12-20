@@ -1,5 +1,6 @@
 import datetime
 import json
+import logging
 import time
 from typing import Generator
 
@@ -15,6 +16,9 @@ from .. import _cache
 _URL = 'https://api.bcb.gov.br'
 _URL_SGS_PUB = 'https://www3.bcb.gov.br/sgspub/'
 DEFAULT_TIMEOUT = 20
+_ERRO_JANELA_10_ANOS = 'O sistema aceita uma janela de consulta de, no máximo, 10 anos em séries de periodicidade diária'
+
+logger = logging.getLogger(__name__)
 
 
 def _make_chunks(
@@ -116,31 +120,34 @@ def _fetch_raw_data(
     timeout: int = DEFAULT_TIMEOUT,
     session: requests.Session | None = None,
 ) -> list[dict]:
-    inicio_str = inicio.strftime('%d/%m/%Y') if inicio else ''
-    fim_str = fim.strftime('%d/%m/%Y') if fim else ''
+    fim = fim or datetime.date.today()
+    query = 'formato=json'
+    if inicio:
+        query += f'&dataInicial={inicio:%d/%m/%Y}'
+    query += f'&dataFinal={fim:%d/%m/%Y}'
 
-    url = f'{_URL}/dados/serie/bcdata.sgs.{codigo}/dados?formato=json&dataInicial={inicio_str}&dataFinal={fim_str}'
+    url = f'{_URL}/dados/serie/bcdata.sgs.{codigo}/dados?{query}'
+    logger.debug('sgs: GET %s', url)
 
     if session is None:
         response = requests.get(url, timeout=timeout)
     else:
         response = session.get(url, timeout=timeout)
 
+    try:
+        response_json = response.json()
+    except ValueError:
+        response_json = None
+
+    if isinstance(response_json, dict) and response_json.get('error') == _ERRO_JANELA_10_ANOS:
+        logger.debug('sgs: série %s excede janela de 10 anos, buscando em blocos', codigo)
+        return _get_data_in_chunks(codigo, inicio, fim, timeout, session)
+
     if response.status_code != 200:
         raise requests.HTTPError(f'Status code {response.status_code}: {response.text}')
 
-    response_json = response.json()
-
     if isinstance(response_json, list):
         return response_json
-
-    if isinstance(response_json, dict):
-        if (
-            'error' in response_json.keys()
-            and response_json['error']
-            == 'O sistema aceita uma janela de consulta de, no máximo, 10 anos em séries de periodicidade diária'
-        ):
-            return _get_data_in_chunks(codigo, inicio, fim, timeout, session)
 
     raise ValueError(f'Formato de resposta inesperado: {response_json}')
 
