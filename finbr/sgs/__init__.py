@@ -1,20 +1,24 @@
 import datetime
 import json
 import logging
+import re
 import time
+import xml.etree.ElementTree as ET
 from typing import Generator
 
 import requests
 from requests.exceptions import ReadTimeout
 import pandas as pd
 import polars as pl
-from bs4 import BeautifulSoup
+from unidecode import unidecode
 
 from .. import _cache
+from .._http import USER_AGENT
 
 
 _URL = 'https://api.bcb.gov.br'
-_URL_SGS_PUB = 'https://www3.bcb.gov.br/sgspub/'
+_URL_SOAP = 'https://www3.bcb.gov.br/wssgs/services/FachadaWSSGS'
+_URL_CATALOGO = 'https://dadosabertos.bcb.gov.br/api/3/action/package_search'
 DEFAULT_TIMEOUT = 20
 _ERRO_JANELA_10_ANOS = 'O sistema aceita uma janela de consulta de, no máximo, 10 anos em séries de periodicidade diária'
 
@@ -256,113 +260,244 @@ def get(
 # search/metadata
 
 
-def _search(query: int | str, idioma: str = 'pt') -> requests.Response:
-    url = f'{_URL_SGS_PUB}/localizarseries/localizarSeries.do'
+_PERIODICIDADES = {'D': 'diária', 'M': 'mensal', 'T': 'trimestral', 'S': 'semestral', 'A': 'anual'}
 
-    params = {
-        'method': 'localizarSeriesPorCodigo'
-        if isinstance(query, int)
-        else 'localizarSeriesPorTexto',
-        'periodicidade': 0,
-        'codigo': query if isinstance(query, int) else None,
-        'fonte': 341,
-        'texto': query if isinstance(query, str) else None,
-        'hdFiltro': None,
-        'hdOidGrupoSelecionado': None,
-        'hdSeqGrupoSelecionado': None,
-        'hdNomeGrupoSelecionado': None,
-        'hdTipoPesquisa': 4 if isinstance(query, int) else 6,
-        'hdTipoOrdenacao': 0,
-        'hdNumPagina': None,
-        'hdPeriodicidade': 'Todas',
-        'hdSeriesMarcadas': None,
-        'hdMarcarTodos': None,
-        'hdFonte': None,
-        'hdOidSerieMetadados': None,
-        'hdNumeracao': None,
-        'hdOidSeriesLocalizadas': None,
-        'linkRetorno': '/sgspub/consultarvalores/telaCvsSelecionarSeries.paint',
-        'linkCriarFiltros': '/sgspub/manterfiltros/telaMfsCriarFiltro.paint',
+_SOAP_ULTIMO_VALOR = (
+    '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+    'xmlns:pub="http://publico.ws.casosdeuso.sgs.pec.bcb.gov.br"><soapenv:Body>'
+    '<pub:getUltimoValorXML><in0>{codigo}</in0></pub:getUltimoValorXML>'
+    '</soapenv:Body></soapenv:Envelope>'
+)
+
+POPULARES = [
+    {
+        'codigo': 12,
+        'nome': 'Taxa de juros - CDI',
+        'periodicidade': 'diária',
+        'unidade': '% a.d.',
+        'termos': 'cdi di juros',
+    },
+    {
+        'codigo': 4389,
+        'nome': 'Taxa de juros - CDI anualizada base 252',
+        'periodicidade': 'diária',
+        'unidade': '% a.a.',
+        'termos': 'cdi di juros anual',
+    },
+    {
+        'codigo': 11,
+        'nome': 'Taxa de juros - Selic',
+        'periodicidade': 'diária',
+        'unidade': '% a.d.',
+        'termos': 'selic juros',
+    },
+    {
+        'codigo': 432,
+        'nome': 'Taxa de juros - Meta Selic definida pelo Copom',
+        'periodicidade': 'diária',
+        'unidade': '% a.a.',
+        'termos': 'selic meta copom juros',
+    },
+    {
+        'codigo': 1178,
+        'nome': 'Taxa de juros - Selic anualizada base 252',
+        'periodicidade': 'diária',
+        'unidade': '% a.a.',
+        'termos': 'selic juros anual',
+    },
+    {
+        'codigo': 433,
+        'nome': 'Índice nacional de preços ao consumidor-amplo (IPCA)',
+        'periodicidade': 'mensal',
+        'unidade': 'Var. % mensal',
+        'termos': 'ipca inflacao',
+    },
+    {
+        'codigo': 13522,
+        'nome': 'Índice nacional de preços ao consumidor - amplo (IPCA) - em 12 meses',
+        'periodicidade': 'mensal',
+        'unidade': '%',
+        'termos': 'ipca inflacao 12 meses',
+    },
+    {
+        'codigo': 189,
+        'nome': 'Índice geral de preços do mercado (IGP-M)',
+        'periodicidade': 'mensal',
+        'unidade': 'Var. % mensal',
+        'termos': 'igpm igp-m inflacao aluguel',
+    },
+    {
+        'codigo': 188,
+        'nome': 'Índice nacional de preços ao consumidor (INPC)',
+        'periodicidade': 'mensal',
+        'unidade': 'Var. % mensal',
+        'termos': 'inpc inflacao',
+    },
+    {
+        'codigo': 190,
+        'nome': 'Índice geral de preços-disponibilidade interna (IGP-DI)',
+        'periodicidade': 'mensal',
+        'unidade': 'Var. % mensal',
+        'termos': 'igpdi igp-di inflacao',
+    },
+    {
+        'codigo': 1,
+        'nome': 'Taxa de câmbio - Livre - Dólar americano (venda) - diário',
+        'periodicidade': 'diária',
+        'unidade': 'u.m.c./US$',
+        'termos': 'dolar cambio usd ptax',
+    },
+    {
+        'codigo': 10813,
+        'nome': 'Taxa de câmbio - Livre - Dólar americano (compra)',
+        'periodicidade': 'diária',
+        'unidade': 'u.m.c./US$',
+        'termos': 'dolar cambio usd ptax',
+    },
+    {
+        'codigo': 21619,
+        'nome': 'Taxa de câmbio - Livre - Euro (venda)',
+        'periodicidade': 'diária',
+        'unidade': 'R$/u.m.c.',
+        'termos': 'euro cambio eur',
+    },
+    {
+        'codigo': 226,
+        'nome': 'Taxa referencial (TR)',
+        'periodicidade': 'diária',
+        'unidade': '% a.m.',
+        'termos': 'tr taxa referencial',
+    },
+    {
+        'codigo': 25,
+        'nome': 'Depósitos de poupança até 03.05.2012 - Rentabilidade no período',
+        'periodicidade': 'diária',
+        'unidade': '% a.m.',
+        'termos': 'poupanca',
+    },
+    {
+        'codigo': 4380,
+        'nome': 'PIB mensal - Valores correntes (R$ milhões)',
+        'periodicidade': 'mensal',
+        'unidade': 'R$ (milhões)',
+        'termos': 'pib produto interno bruto',
+    },
+    {
+        'codigo': 7326,
+        'nome': 'Produto Interno Bruto - Taxa de variação real no ano',
+        'periodicidade': 'anual',
+        'unidade': 'Var. % anual',
+        'termos': 'pib produto interno bruto crescimento',
+    },
+    {
+        'codigo': 24369,
+        'nome': 'Taxa de desocupação - PNADC',
+        'periodicidade': 'mensal',
+        'unidade': '%',
+        'termos': 'desemprego desocupacao pnad',
+    },
+]
+
+
+def _normaliza(texto: str) -> str:
+    return unidecode(texto).lower()
+
+
+def _numero_br(texto: str) -> float:
+    return float(texto.replace('.', '').replace(',', '.'))
+
+
+def metadata(codigo: int, timeout: int = DEFAULT_TIMEOUT) -> dict:
+    """Nome, periodicidade, unidade e último valor de uma série do SGS (webservice SOAP do BCB)."""
+    logger.debug('sgs: SOAP getUltimoValorXML %s', codigo)
+    response = requests.post(
+        _URL_SOAP,
+        data=_SOAP_ULTIMO_VALOR.format(codigo=int(codigo)),
+        headers={
+            'Content-Type': 'text/xml; charset=utf-8',
+            'SOAPAction': '""',
+            'User-Agent': USER_AGENT,
+        },
+        timeout=timeout,
+    )
+    logger.debug('sgs: SOAP %s -> %s', codigo, response.status_code)
+    if response.status_code == 500:
+        raise ValueError(f'série {codigo} não encontrada no SGS')
+    response.raise_for_status()
+
+    envelope = ET.fromstring(response.content)
+    retorno = next(
+        (e.text for e in envelope.iter() if e.tag.endswith('getUltimoValorXMLReturn')), None
+    )
+    if not retorno:
+        raise ValueError(f'resposta inesperada do SGS para a série {codigo}')
+    serie = ET.fromstring(re.sub(r'^<\?xml[^>]*\?>', '', retorno.strip())).find('SERIE')
+    if serie is None:
+        raise ValueError(f'série {codigo} não encontrada no SGS')
+
+    data = datetime.date(
+        int(serie.findtext('DATA/ANO')),
+        int(serie.findtext('DATA/MES')),
+        int(serie.findtext('DATA/DIA')),
+    )
+    periodicidade = serie.findtext('PERIODICIDADE', '').strip()
+    return {
+        'codigo': int(serie.findtext('CODIGO')),
+        'nome': serie.findtext('NOME', '').strip(),
+        'periodicidade': _PERIODICIDADES.get(periodicidade, periodicidade),
+        'unidade': serie.findtext('UNIDADE', '').strip(),
+        'ultima_data': data.isoformat(),
+        'ultimo_valor': _numero_br(serie.findtext('VALOR', '').strip()),
     }
-    with requests.Session() as session:
-        # get cookies
-        session.get(f'{_URL_SGS_PUB}/', timeout=DEFAULT_TIMEOUT)
-
-        response = session.post(url, params=params, timeout=DEFAULT_TIMEOUT)
-        response.raise_for_status()
-        return response
 
 
-def _parse_metadata(r: requests.Response) -> list[dict]:
-    soup = BeautifulSoup(r.text, 'html.parser')
-    table = soup.find('table', id='tabelaSeries')
-    series_data = []
-    if table:
-        rows = table.find_all('tr')[1:]  # type: ignore
-        for row in rows:
-            cols = row.find_all('td')  # type: ignore
-            if cols:
-                series = {
-                    'code': cols[1].text.strip(),
-                    'name': cols[2].text.strip(),
-                    'unit': cols[3].text.strip(),
-                    'frequency': cols[4].text.strip(),
-                    'start_date': cols[5].text.strip(),
-                    'end_date': cols[6].text.strip(),
-                    'source_name': cols[7].text.strip(),
-                    'special': cols[8].text.strip(),
-                }
-                series_data.append(series)
-    return series_data
+def _catalogo(texto: str, limite: int, timeout: int) -> list[dict]:
+    params = {'q': texto, 'fq': 'codigo_sgs:[* TO *]', 'rows': limite}
+    logger.debug('sgs: catálogo %s %s', _URL_CATALOGO, params)
+    response = requests.get(
+        _URL_CATALOGO, params=params, headers={'User-Agent': USER_AGENT}, timeout=timeout
+    )
+    response.raise_for_status()
+    resultado = response.json()['result']
+    logger.debug(
+        'sgs: catálogo %r -> %d de %d', texto, len(resultado['results']), resultado['count']
+    )
+
+    series = []
+    for pacote in resultado['results']:
+        try:
+            codigo = int(pacote.get('codigo_sgs'))
+        except (TypeError, ValueError):
+            continue
+        series.append(
+            {
+                'codigo': codigo,
+                'nome': pacote.get('title', ''),
+                'periodicidade': (pacote.get('periodicidade') or '').lower(),
+                'unidade': pacote.get('unidade_medida') or '',
+                'inicio': pacote.get('inicio_periodo') or '',
+            }
+        )
+    return series
 
 
-def pesquisar(query: int | str, idioma: str = 'pt') -> list[dict]:
-    """Busca séries temporais no SGS do Banco Central do Brasil por código ou palavra-chave.
+def pesquisar(query: int | str, limite: int = 50, timeout: int = DEFAULT_TIMEOUT) -> list[dict]:
+    """Busca séries do SGS por código ou texto.
 
-    Parâmetros
-    ----------
-    query : int ou str
-        Se int, busca por um código de série específico.
-        Se str, busca por séries que contenham a palavra-chave no nome.
-    idioma : str, padrão "pt"
-        Idioma da interface de busca e dos resultados. Opções são "pt" para português ou "en" para inglês.
-
-    Retorno
-    -------
-    List[Dict]
-        Uma lista de dicionários, onde cada dicionário contém metadados sobre uma série encontrada.
-        Cada dicionário inclui: code, name, unit, frequency, start_date, end_date, source_name e special.
-
-    Exemplos
-    --------
-    >>> sgs.search("cdi")  # Busca por palavra-chave
-    >>> sgs.search(12)  # Busca por código
-    >>> sgs.search("inflation", idioma="en")  # Busca em inglês
+    Código: metadados da série. Texto: séries populares embutidas (CDI, SELIC, IPCA, dólar...)
+    seguidas do catálogo de dados abertos do BCB.
     """
-    r = _search(query, idioma)
-    return _parse_metadata(r)
+    if isinstance(query, int) or str(query).strip().isdigit():
+        return [metadata(int(query), timeout=timeout)]
 
+    termos = _normaliza(str(query)).split()
+    populares = [
+        {k: v for k, v in s.items() if k != 'termos'}
+        for s in POPULARES
+        if all(t in _normaliza(f'{s["nome"]} {s["termos"]}') for t in termos)
+    ]
+    logger.debug('sgs: %d séries populares para %r', len(populares), query)
 
-def metadata(codigo: int, idioma: str = 'pt') -> dict:
-    """Busca metadados sobre uma série temporal específica do SGS do Banco Central do Brasil.
-
-    Parâmetros
-    ----------
-    codigo : int
-        O código da série para buscar os metadados.
-    idioma : str, padrão "pt"
-        Idioma dos resultados dos metadados. Opções são "pt" para português ou "en" para inglês.
-
-    Retorno
-    -------
-    Dict
-        Um dicionário contendo metadados sobre a série, incluindo:
-        codigo, name, unit, frequency, start_date, end_date, source_name e special.
-
-    Exemplos
-    --------
-    >>> sgs.metadata(12)  # Metadados da série CDI
-    >>> sgs.metadata(433, idioma="en")  # Metadados da série IPCA em inglês
-    """
-    r = _search(codigo, idioma)
-    return _parse_metadata(r)[0]
+    vistos = {s['codigo'] for s in populares}
+    catalogo = [s for s in _catalogo(str(query), limite, timeout) if s['codigo'] not in vistos]
+    return (populares + catalogo)[:limite]
