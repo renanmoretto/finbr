@@ -109,7 +109,8 @@ def empresa(ticker: str) -> dict:
             linha = linhas.iloc[-1]
             logger.debug('cvm: %s -> %s (FCA %d)', ticker, linha['CNPJ_Companhia'], ano)
             return {'cnpj': linha['CNPJ_Companhia'], 'nome': linha['Nome_Empresarial']}
-    raise ValueError(f'ticker {ticker} não encontrado no cadastro da CVM (FCA)')
+    dica = f'; se for um FII, use `finbr fii {ticker}`' if ticker.endswith('11') else ''
+    raise ValueError(f'ticker {ticker} não encontrado no cadastro da CVM (FCA){dica}')
 
 
 def _bruto(

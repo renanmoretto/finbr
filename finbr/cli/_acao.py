@@ -19,6 +19,7 @@ import typer
 
 from .. import _yf, cvm, fundamentus
 from ._dates import parse_date
+from ._erros import erro_de_uso
 from ._grupo import grupo_com_verbo_padrao
 from ._output import Format, emit
 
@@ -85,7 +86,8 @@ def _root(
             raise typer.BadParameter(
                 'sem verbo, `finbr acao` aceita um ticker só; vários tickers valem para `precos`'
             )
-        data = fundamentus.detalhes(tickers[0])
+        with erro_de_uso():
+            data = fundamentus.detalhes(tickers[0])
         emit(data, fmt=fmt, output=output, title=f'{tickers[0]} — resumo')
 
 
@@ -125,7 +127,8 @@ def info(
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = fundamentus.detalhes(ticker)
+    with erro_de_uso():
+        data = fundamentus.detalhes(ticker)
     emit(data, fmt=fmt, output=output, title=f'{ticker} — info')
 
 
@@ -137,6 +140,9 @@ def dividendos(
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
     data = fundamentus.proventos(ticker)
+    if not data:
+        dica = f'; se for um FII, use `finbr fii {ticker} proventos`' if ticker[-2:] == '11' else ''
+        logger.warning('sem dividendos no Fundamentus para %s%s', ticker, dica)
     emit(data, fmt=fmt, output=output, title=f'{ticker} — dividendos')
 
 
@@ -158,15 +164,16 @@ def _demonstracao(
     output: Optional[Path],
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = cvm.demonstracao(
-        ticker,
-        tipo,  # type: ignore[arg-type]
-        periodo.value,  # type: ignore[arg-type]
-        ano_inicio,
-        ano_fim,
-        consolidado=not individual,
-        completo=completo,
-    )
+    with erro_de_uso():
+        data = cvm.demonstracao(
+            ticker,
+            tipo,  # type: ignore[arg-type]
+            periodo.value,  # type: ignore[arg-type]
+            ano_inicio,
+            ano_fim,
+            consolidado=not individual,
+            completo=completo,
+        )
     if data.empty:
         raise typer.BadParameter(f'sem {titulo} na CVM para {ticker} no período pedido')
     emit(data, fmt=fmt, output=output, title=f'{ticker} — {titulo} ({periodo.value}, CVM)')
@@ -260,7 +267,8 @@ def capital(
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = cvm.capital(ticker, ano_inicio, ano_fim)
+    with erro_de_uso():
+        data = cvm.capital(ticker, ano_inicio, ano_fim)
     if data.empty:
         raise typer.BadParameter(f'sem número de ações na CVM para {ticker} no período pedido')
     emit(data, fmt=fmt, output=output, title=f'{ticker} — número de ações (CVM)')
@@ -288,10 +296,8 @@ def documentos(
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
     inicio, fim = parse_date(since), parse_date(until)
-    try:
+    with erro_de_uso():
         data = cvm.documentos(ticker, inicio, fim, tipo)
-    except ValueError as e:
-        raise typer.BadParameter(str(e)) from e
     emit(data, fmt=fmt, output=output, title=f'{ticker} — documentos (CVM)')
 
 

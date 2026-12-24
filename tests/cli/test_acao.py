@@ -199,3 +199,25 @@ class TestAcaoCli(unittest.TestCase):
             r = self.runner.invoke(app, ['acao', 'VALE3', 'documentos', '--tipo', 'xyz'])
         assert r.exit_code == 2
         assert 'tipo de documento' in r.output
+
+    def test_ticker_invalido_vira_erro_de_uso(self):
+        erro = ValueError('ticker ZZZZ3 desconhecido')
+        casos = {
+            'finbr.fundamentus.detalhes': [[], ['info']],
+            'finbr.cvm.demonstracao': [['resultados'], ['balanco'], ['fluxo']],
+            'finbr.cvm.capital': [['capital']],
+        }
+        for alvo, comandos in casos.items():
+            for comando in comandos:
+                with mock.patch(alvo, side_effect=erro):
+                    r = self.runner.invoke(app, ['acao', 'ZZZZ3', *comando])
+                assert r.exit_code == 2, comando
+                assert 'ZZZZ3 desconhecido' in r.output
+
+    def test_sem_dividendos_avisa(self):
+        for ticker, dica in (('HGLG11', True), ('ZZZZ3', False)):
+            with mock.patch('finbr.fundamentus.proventos', return_value=[]):
+                with self.assertLogs('finbr.cli._acao', 'WARNING') as logs:
+                    r = self.runner.invoke(app, ['acao', ticker, 'dividendos', '-f', 'json'])
+            assert r.exit_code == 0
+            assert ('finbr fii HGLG11 proventos' in logs.output[0]) == dica
