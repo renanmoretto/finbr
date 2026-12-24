@@ -22,6 +22,11 @@ app = typer.Typer(cls=grupo_com_verbo_padrao('info'), no_args_is_help=True)
 
 _FMT = typer.Option(Format.auto, '--format', '-f', help='Formato de saída.')
 _OUTPUT = typer.Option(None, '--output', '-o', help='Salvar em arquivo.')
+_ANO_INICIO = typer.Option(None, '--ano-inicio', help='Default: ano anterior.')
+_ANO_FIM = typer.Option(None, '--ano-fim', help='Default: ano corrente.')
+_DESDE = typer.Option(None, '--ano-inicio', help='Traz o histórico. Default: só a última data.')
+_ATE = typer.Option(None, '--ano-fim', help='Traz o histórico. Default: só a última data.')
+_COMPLETO = typer.Option(False, '--completo', help='Inclui as linhas zeradas do formulário.')
 
 
 @contextmanager
@@ -69,3 +74,47 @@ def _info(ctx: typer.Context, fmt: Format, output: Optional[Path]) -> None:
 @app.command(help='Cadastro, patrimônio, valor patrimonial da cota e cotistas.')
 def info(ctx: typer.Context, fmt: Format = _FMT, output: Optional[Path] = _OUTPUT) -> None:
     _info(ctx, fmt, output)
+
+
+@app.command(help='Histórico mensal: patrimônio, valor da cota, cotistas e retornos.')
+def indicadores(
+    ctx: typer.Context,
+    ano_inicio: Optional[int] = _ANO_INICIO,
+    ano_fim: Optional[int] = _ANO_FIM,
+    fmt: Format = _FMT,
+    output: Optional[Path] = _OUTPUT,
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    with _erro_de_uso():
+        data = fii.indicadores(ticker, ano_inicio, ano_fim)
+    _emit_informe(data, 'indicadores', ticker, fmt, output)
+
+
+@app.command(help='Ativos e passivos do informe mensal, em reais.')
+def balanco(
+    ctx: typer.Context,
+    ano_inicio: Optional[int] = _DESDE,
+    ano_fim: Optional[int] = _ATE,
+    completo: bool = _COMPLETO,
+    fmt: Format = _FMT,
+    output: Optional[Path] = _OUTPUT,
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    with _erro_de_uso():
+        data = fii.balanco(ticker, ano_inicio, ano_fim, completo=completo)
+    _emit_informe(data, 'balanço', ticker, fmt, output)
+
+
+@app.command(help='Resultado trimestral: aluguéis, vendas, títulos, despesas e distribuição.')
+def resultados(
+    ctx: typer.Context,
+    ano_inicio: Optional[int] = _ANO_INICIO,
+    ano_fim: Optional[int] = _ANO_FIM,
+    completo: bool = _COMPLETO,
+    fmt: Format = _FMT,
+    output: Optional[Path] = _OUTPUT,
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    with _erro_de_uso():
+        data = fii.resultados(ticker, ano_inicio, ano_fim, completo=completo)
+    _emit_informe(data, 'resultados', ticker, fmt, output)

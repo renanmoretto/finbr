@@ -2,6 +2,7 @@ import json
 import unittest
 from unittest import mock
 
+import pandas as pd
 import requests
 from typer.testing import CliRunner
 
@@ -35,3 +36,23 @@ class TestFii(unittest.TestCase):
         with mock.patch('finbr.fii.info', side_effect=erro):
             r = self._run('HGLG11')
         assert r.exception is erro
+
+    def test_informes_repassam_opcoes(self):
+        df = pd.DataFrame({'ticker': ['HGLG11'], 'valor': [1.0]})
+        for verbo in ('balanco', 'resultados'):
+            with mock.patch(f'finbr.fii.{verbo}', return_value=df) as m:
+                r = self._run(
+                    'HGLG11', verbo, '--ano-inicio', '2024', '--ano-fim', '2025', '--completo'
+                )
+            assert r.exit_code == 0, r.output
+            m.assert_called_once_with('HGLG11', 2024, 2025, completo=True)
+        with mock.patch('finbr.fii.indicadores', return_value=df) as m:
+            assert self._run('HGLG11', 'indicadores').exit_code == 0
+        m.assert_called_once_with('HGLG11', None, None)
+
+    def test_informe_vazio_avisa(self):
+        with mock.patch('finbr.fii.resultados', return_value=pd.DataFrame({'ticker': []})):
+            with self.assertLogs('finbr.cli._fii', 'WARNING') as logs:
+                r = self._run('HGLG11', 'resultados', '-f', 'json')
+        assert r.exit_code == 0
+        assert 'sem resultados na CVM para HGLG11' in logs.output[0]
