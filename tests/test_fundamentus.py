@@ -14,9 +14,13 @@ class TestRequest(unittest.TestCase):
     def test_repete_pagina_vazia(self):
         vazia = mock.Mock(content=b'', status_code=200)
         cheia = mock.Mock(content=b'ok', status_code=200)
-        with mock.patch('finbr.fundamentus.time.sleep'):
+        with (
+            mock.patch('finbr.fundamentus.time.sleep') as sleep,
+            self.assertLogs('finbr.fundamentus', 'WARNING'),
+        ):
             with mock.patch('finbr.fundamentus.requests.get', side_effect=[vazia, cheia]):
                 assert fundamentus._request('http://x') is cheia
+            sleep.assert_called_once_with(6)
             with mock.patch('finbr.fundamentus.requests.get', return_value=vazia) as m:
                 with self.assertRaisesRegex(requests.RequestException, 'página vazia'):
                     fundamentus._request('http://x')
