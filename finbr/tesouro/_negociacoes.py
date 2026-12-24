@@ -56,7 +56,7 @@ def _meses(inicio: datetime.date, fim: datetime.date) -> list[tuple[int, int]]:
 def _ttl(ano: int, mes: int) -> float:
     """Um arquivo baixado depois do fechamento do mês vale para sempre; antes disso, 3 horas."""
     fechamento = datetime.datetime(ano + mes // 12, mes % 12 + 1, 1) + _FECHAMENTO
-    return max(3 * _cache.HORA, (datetime.datetime.now() - fechamento).total_seconds())
+    return _cache.ttl_fechado(fechamento, 3 * _cache.HORA)
 
 
 def _baixar_mes(url: str) -> bytes:
