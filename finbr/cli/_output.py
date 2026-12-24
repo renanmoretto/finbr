@@ -78,6 +78,9 @@ def _render_table(df: pd.DataFrame, title: str | None = None) -> None:
         console.print('[dim]sem resultados[/dim]')
         return
 
+    vazias = (df.isna() | (df == '')).all().to_numpy()
+    df = df.loc[:, ~vazias]
+
     table = Table(title=title, header_style='bold cyan', show_lines=False)
 
     # se o index não é o default RangeIndex, mostre-o

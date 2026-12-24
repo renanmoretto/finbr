@@ -19,6 +19,14 @@ class TestTabela(unittest.TestCase):
             _output.emit(pd.DataFrame({'x': ['y' * 30], 'link': [url]}), fmt=_output.Format.table)
         assert f';{url}\x1b' in saida.getvalue()
 
+    def test_coluna_vazia_nao_ocupa_espaco(self):
+        saida = io.StringIO()
+        df = pd.DataFrame({'cheia': [1, 0], 'nula': [None, float('nan')], 'branca': ['', '']})
+        with mock.patch.object(_output, 'console', Console(file=saida, width=80)):
+            _output.emit(df, fmt=_output.Format.table)
+        assert 'cheia' in saida.getvalue()
+        assert 'nula' not in saida.getvalue() and 'branca' not in saida.getvalue()
+
 
 class TestJson(unittest.TestCase):
     def test_nan_vira_null(self):
