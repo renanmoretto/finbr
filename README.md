@@ -1,8 +1,8 @@
 # finbr
 
-**CLI para dados do mercado financeiro brasileiro.** Ações da B3, demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
+**CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
 
-> **English:** finbr is a command-line tool and Python library for Brazilian financial market data — B3 stocks (fundamentals, dividends, financial statements, prices), Ibovespa and other indices, Central Bank macro series (CDI, SELIC, IPCA, any SGS series), DI1 futures, COTAHIST files, the B3 business-day calendar and a stock screener. No API key, no signup. JSON/CSV output makes it a drop-in data source for scripts and personal AI agents (Grok Bot, Muse, Dots, Claude Duet and others). Try it: `uvx finbr macro cdi`. Commands and docs are in Portuguese.
+> **English:** finbr is a command-line tool and Python library for Brazilian financial market data — B3 stocks (fundamentals, dividends, financial statements, prices), real estate funds (FIIs: balance sheet, holdings, properties, distributions and the full text of manager reports), Ibovespa and other indices, Central Bank macro series (CDI, SELIC, IPCA, any SGS series), DI1 futures, COTAHIST files, the B3 business-day calendar and a stock screener. No API key, no signup. JSON/CSV output makes it a drop-in data source for scripts and personal AI agents (Grok Bot, Muse, Dots, Claude Duet and others). Try it: `uvx finbr macro cdi`. Commands and docs are in Portuguese.
 
 ```bash
 $ finbr macro cdi
@@ -77,6 +77,10 @@ Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro e
 | Número de ações da SIMH3 por trimestre (CVM) | `finbr acao SIMH3 capital -f json` |
 | Fatos relevantes da SIMH3 nos últimos 6 meses (CVM) | `finbr acao SIMH3 documentos --tipo "fato relevante" --since -6m -f json` |
 | Fechamento de PETR4, VALE3 e ITUB4 no último ano | `finbr acao PETR4,VALE3,ITUB4 precos --since -1y -f csv` |
+| Quanto o HGLG11 pagou de rendimento por mês? | `finbr fii HGLG11 proventos -f json` |
+| O que diz o último relatório gerencial do HGLG11? | `finbr fii HGLG11 relatorio` |
+| Quais CRIs o KNCR11 tem na carteira? (CVM) | `finbr fii KNCR11 ativos -f json` |
+| Vacância e área dos imóveis do HGLG11 (CVM) | `finbr fii HGLG11 imoveis -f json` |
 | Notícias da PETR4 na última semana | `finbr b3 noticias --since -7d --ticker PETR4 -f json` |
 | Quantos dias úteis até o vencimento do DI1F27? | `finbr di1 DI1F27 dias` |
 
@@ -86,6 +90,7 @@ Para usar, mande o link deste repositório para o seu agente e peça para ele us
 
 ```
 finbr acao <ticker> [verbo]   — info, dividendos, resultados, balanco, fluxo, capital, documentos, precos, ...
+finbr fii <ticker> [verbo]    — info, indicadores, balanco, resultados, ativos, imoveis, inquilinos, proventos, documentos, relatorio, precos
 finbr indice <nome> [verbo]   — precos, composicao
 finbr macro <verbo>           — cdi, selic, ipca, acumulado, corrigir, serie, buscar, info
 finbr di1 <ticker> <verbo>    — vencimento, dias, taxa, pu, dv01
@@ -138,7 +143,7 @@ finbr dus delta today -n -5
 
 ## Cache
 
-Downloads de COTAHIST, séries do SGS e arquivos da CVM ficam em cache em disco, então repetir um comando é instantâneo.
+Downloads de COTAHIST, séries do SGS, arquivos da CVM e documentos de FIIs ficam em cache em disco, então repetir um comando é instantâneo.
 
 ```bash
 finbr cache info                         # onde está e quanto ocupa
@@ -147,7 +152,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ```
 
 - Diretório: `~/.cache/finbr` (ou `$XDG_CACHE_HOME/finbr`; `FINBR_CACHE_DIR` sobrescreve).
-- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos).
+- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs na B3 1 dia; documentos de FIIs já baixados não expiram.
 - Vale também para o uso como biblioteca (`sgs.get`, `cotahist.get`, `cotahist.get_ano`).
 
 ## Exemplos
@@ -177,6 +182,31 @@ Vários tickers vão separados por vírgula (o token seguinte é o verbo) e só 
 `capital` mostra as ações do capital integralizado (ON, PN e total) e as em tesouraria a cada trimestre, também da CVM. Cerca de um quarto das empresas informa em milhares sem indicar isso no arquivo; o `finbr` detecta a escala comparando com o formulário de referência (FRE) e devolve sempre em unidades (nesses casos, com precisão de mil ações). Algumas empresas informam o total já sem as ações em tesouraria. O primeiro uso baixa ~50 MB por ano pedido.
 
 `documentos` lista o que a empresa entregou à CVM (fatos relevantes, releases, comunicados, atas...), do mais recente para o mais antigo, com o link direto do PDF. `--tipo` aceita o nome da categoria ou do tipo, ou um trecho dele, sem diferenciar acentos e maiúsculas; `--since` e `--until` filtram pela data de entrega. A CVM atualiza essa lista uma vez por semana, então os documentos dos últimos dias podem faltar. Histórico desde 2003 (~2 MB por ano).
+
+### Fundos imobiliários
+
+```bash
+finbr fii HGLG11                         # cadastro, patrimônio, valor da cota, cotistas
+finbr fii HGLG11 indicadores             # histórico mensal: patrimônio, cotistas, retornos
+finbr fii HGLG11 balanco                 # ativos e passivos do último mês
+finbr fii HGLG11 resultados              # resultado por trimestre: aluguéis, despesas, distribuição
+finbr fii KNCR11 ativos                  # títulos na carteira: CRIs, cotas de FIIs, SPEs
+finbr fii HGLG11 imoveis                 # área, vacância, inadimplência, parte na receita
+finbr fii HGLG11 inquilinos              # setor dos inquilinos por imóvel
+finbr fii HGLG11 proventos               # rendimentos e amortizações por cota
+finbr fii HGLG11 documentos --since -3m  # tudo que o fundo entregou, com id e link
+finbr fii HGLG11 documentos --tipo "fato relevante"
+finbr fii HGLG11 relatorio               # texto do último relatório gerencial
+finbr fii HGLG11 relatorio --id 1407904  # texto de qualquer documento da lista
+finbr fii HGLG11 relatorio -o hglg11.md  # salva o texto
+finbr fii HGLG11,KNCR11 precos --since -1y
+```
+
+`indicadores` e `balanco` vêm do informe mensal da CVM; `resultados`, `ativos`, `imoveis` e `inquilinos`, do informe trimestral. São os números que o administrador entregou, em reais, com percentuais em fração (`0.0071` = 0,71%). `balanco`, `ativos`, `imoveis` e `inquilinos` mostram só a última data; com `--ano-inicio` e `--ano-fim` trazem o histórico. `dy_patrimonial` é sobre o valor patrimonial da cota, não sobre o preço em bolsa. A CVM não divulga o nome dos inquilinos, só o setor, e imóveis que estão dentro de SPEs podem aparecer apenas em `ativos`.
+
+Em `resultados`, `contabil` segue a competência e `financeiro` o caixa, que é a base da distribuição. As linhas a partir de "Resultado líquido acumulado no trimestre/semestre" acumulam o semestre no 2º e no 4º trimestre; as demais são só do trimestre.
+
+`relatorio` baixa o documento do FNET (o sistema de documentos de fundos da B3 e da CVM) e devolve o texto, sem precisar abrir o PDF. Sem opções, traz o relatório gerencial mais recente; `--tipo` escolhe outro tipo (`"informe trimestral"`, `"demonstrações financeiras"`, assembleia...) e `--id` um documento específico da lista de `documentos`. Gráficos e imagens não viram texto, e PDFs escaneados saem vazios. Com `-f json`, o texto vem separado por página.
 
 ### Índices
 
@@ -269,7 +299,7 @@ finbr.ipca()                             # pd.DataFrame
 
 from finbr import sgs, dias_uteis
 from finbr.b3 import di1, indices, cotahist, plantao_noticias
-from finbr import cvm, fundamentus
+from finbr import cvm, fii, fundamentus
 
 sgs.get(12, data_inicio='2024-01-01')
 finbr.correcao.acumulado('ipca')         # IPCA 12 meses
@@ -279,13 +309,16 @@ fundamentus.detalhes('PETR4')
 cvm.demonstracao('PETR4', 'resultados', periodo='trimestral')
 cvm.capital('SIMH3')                     # número de ações por trimestre
 cvm.documentos('BBSE3', tipo='release')  # documentos com link do PDF
+fii.indicadores('HGLG11')                # histórico mensal do FII
+fii.ativos('KNCR11')                     # carteira do último trimestre
+fii.relatorio('HGLG11')['paginas']       # texto do último relatório gerencial
 di1.taxa('DI1F26', preco_unitario=95000)
 dias_uteis.proximo()
 ```
 
 ## Fontes de dados
 
-O `finbr` não hospeda dados: cada comando busca na fonte pública e devolve o resultado. Os dados pertencem às suas fontes — B3, Banco Central do Brasil (SGS e dados abertos), CVM (dados abertos), Fundamentus e Yahoo Finance — e o projeto não tem vínculo com nenhuma delas. Use com moderação e respeite os termos de uso de cada fonte. As requisições se identificam como `finbr/<versão>` no User-Agent. Nada aqui é recomendação de investimento.
+O `finbr` não hospeda dados: cada comando busca na fonte pública e devolve o resultado. Os dados pertencem às suas fontes — B3, Banco Central do Brasil (SGS e dados abertos), CVM (dados abertos), FNET (documentos de fundos), Fundamentus e Yahoo Finance — e o projeto não tem vínculo com nenhuma delas. Use com moderação e respeite os termos de uso de cada fonte. As requisições se identificam como `finbr/<versão>` no User-Agent. Nada aqui é recomendação de investimento.
 
 ## Licença
 
