@@ -144,3 +144,87 @@ class TestDemonstracao(unittest.TestCase):
     def test_tipo_invalido(self):
         with self.assertRaises(ValueError):
             cvm.demonstracao('PETR4', 'dre')  # type: ignore[arg-type]
+
+
+CAB_CAPITAL = 'CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;QT_ACAO_ORDIN_CAP_INTEGR;QT_ACAO_PREF_CAP_INTEGR;QT_ACAO_TOTAL_CAP_INTEGR;QT_ACAO_ORDIN_TESOURO;QT_ACAO_PREF_TESOURO;QT_ACAO_TOTAL_TESOURO'
+CAB_FRE = 'CNPJ_Companhia;Tipo_Capital;Quantidade_Total_Acoes'
+
+
+def _zip_csv(nome: str, linhas: list[str]) -> zipfile.ZipFile:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr(nome, '\n'.join(linhas).encode('latin-1'))
+    return zipfile.ZipFile(io.BytesIO(buf.getvalue()))
+
+
+def _capital(ref, on, pn, tesouro, versao=1, cnpj=CNPJ):
+    return f'{cnpj};{ref};{versao};PETROBRAS;{on};{pn};{on + pn};{tesouro};0;{tesouro}'
+
+
+def _fake_capital(docs, fre=None):
+    def zip_(doc, ano):
+        if doc == 'FCA':
+            return _fca(ano)
+        if doc == 'FRE':
+            linhas = (fre or {}).get(ano)
+            nome = f'fre_cia_aberta_capital_social_{ano}.csv'
+            return _zip_csv(nome, [CAB_FRE, *linhas]) if linhas else None
+        linhas = docs.get((doc, ano))
+        nome = f'{doc.lower()}_cia_aberta_composicao_capital_{ano}.csv'
+        return _zip_csv(nome, [CAB_CAPITAL, *linhas]) if linhas else None
+
+    return zip_
+
+
+class TestCapital(unittest.TestCase):
+    def test_versao_ordem_e_filtro_de_empresa(self):
+        docs = {
+            ('DFP', 2024): [_capital('2024-12-31', 700, 300, 20)],
+            ('ITR', 2024): [
+                _capital('2024-09-30', 700, 300, 10, versao=2),
+                _capital('2024-09-30', 1, 1, 1, versao=1),
+                _capital('2024-09-30', 5, 5, 5, versao=9, cnpj='00.000.000/0001-00'),
+            ],
+        }
+        fre = {2024: [f'{CNPJ};Capital Integralizado;1000']}
+        with mock.patch('finbr.cvm._zip', side_effect=_fake_capital(docs, fre)):
+            df = cvm.capital('petr4', 2024, 2024)
+        assert df.columns.tolist() == cvm.COLUNAS_CAPITAL
+        assert df.values.tolist() == [
+            ['PETR4', '2024-09-30', 700, 300, 1000, 10, 0, 10],
+            ['PETR4', '2024-12-31', 700, 300, 1000, 20, 0, 20],
+        ]
+
+    def test_escala_inferida_por_linha_com_desdobramento(self):
+        docs = {
+            ('ITR', 2024): [
+                _capital('2024-03-31', 200_000, 0, 5_000),
+                _capital('2024-06-30', 200_000_000, 0, 5_000_000),
+                _capital('2024-09-30', 2_000, 0, 50),
+            ]
+        }
+        fre = {
+            2024: [
+                f'{CNPJ};Capital Integralizado;200000123',
+                f'{CNPJ};Capital Integralizado;2000001',
+                f'{CNPJ};Capital Autorizado;200000',
+            ]
+        }
+        with mock.patch('finbr.cvm._zip', side_effect=_fake_capital(docs, fre)):
+            df = cvm.capital('PETR4', 2024, 2024)
+        assert df['total'].tolist() == [200_000_000, 200_000_000, 2_000_000]
+        assert df['tesouro_total'].tolist() == [5_000_000, 5_000_000, 50_000]
+
+    def test_sem_fre_mantem_informado_e_avisa(self):
+        docs = {('ITR', 2024): [_capital('2024-03-31', 200, 0, 5)]}
+        with mock.patch('finbr.cvm._zip', side_effect=_fake_capital(docs)):
+            with self.assertLogs('finbr.cvm', 'WARNING') as logs:
+                df = cvm.capital('PETR4', 2024, 2024)
+        assert df['total'].tolist() == [200]
+        assert 'sem FRE' in logs.output[0]
+
+    def test_sem_dados(self):
+        with mock.patch('finbr.cvm._zip', side_effect=_fake_capital({})):
+            df = cvm.capital('PETR4', 2024, 2024)
+        assert df.empty
+        assert df.columns.tolist() == cvm.COLUNAS_CAPITAL

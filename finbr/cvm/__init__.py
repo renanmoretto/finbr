@@ -1,6 +1,7 @@
 """Demonstrações financeiras de companhias abertas a partir dos dados abertos da CVM.
 
-Fonte: https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ (DFP anual, ITR trimestral, FCA cadastro).
+Fonte: https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ (DFP anual, ITR trimestral, FCA cadastro, FRE formulário de
+referência).
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import datetime
 import io
 import logging
+import math
 import zipfile
 from typing import Literal
 
@@ -32,6 +34,16 @@ DEMONSTRACOES: dict[str, tuple[list[str], bool]] = {
 }
 
 COLUNAS = ['ticker', 'data', 'conta', 'descricao', 'valor']
+
+_QUANTIDADES = {
+    'QT_ACAO_ORDIN_CAP_INTEGR': 'on',
+    'QT_ACAO_PREF_CAP_INTEGR': 'pn',
+    'QT_ACAO_TOTAL_CAP_INTEGR': 'total',
+    'QT_ACAO_ORDIN_TESOURO': 'tesouro_on',
+    'QT_ACAO_PREF_TESOURO': 'tesouro_pn',
+    'QT_ACAO_TOTAL_TESOURO': 'tesouro_total',
+}
+COLUNAS_CAPITAL = ['ticker', 'data', *_QUANTIDADES.values()]
 
 
 def _ttl(ano: int) -> float:
@@ -228,4 +240,94 @@ def demonstracao(
     )
     out = out.sort_values(['data', 'conta']).reset_index(drop=True)
     logger.debug('cvm: %s %s -> %d linhas', ticker, tipo, len(out))
+    return out
+
+
+def _csv_empresa(doc: str, tabela: str, ano: int, coluna_cnpj: str, cnpj: str) -> pd.DataFrame:
+    z = _zip(doc, ano)
+    nome = f'{doc.lower()}_cia_aberta_{tabela}_{ano}.csv'
+    if z is None or nome not in z.namelist():
+        logger.debug('cvm: %s indisponível', nome)
+        return pd.DataFrame()
+    df = _ler_csv(z, nome)
+    return df[df[coluna_cnpj] == cnpj]
+
+
+def _referencias_capital(cnpj: str, anos: range) -> list[float]:
+    """Totais de ações da companhia no FRE, que sempre informa em unidades."""
+    totais: set[float] = set()
+    for ano in anos:
+        df = _csv_empresa('FRE', 'capital_social', ano, 'CNPJ_Companhia', cnpj)
+        if df.empty:
+            continue
+        df = df[df['Tipo_Capital'] != 'Capital Autorizado']
+        valores = pd.to_numeric(df['Quantidade_Total_Acoes'], errors='coerce')
+        totais.update(valores[valores > 0])
+    return sorted(totais)
+
+
+def _escala_acoes(total: float, referencias: list[float]) -> int:
+    """1 ou 1000: a escala que deixa o total mais próximo de algum total do FRE."""
+    if not referencias or not total > 0:
+        return 1
+
+    def distancia(escala: int) -> float:
+        return min(abs(math.log10(total * escala / r)) for r in referencias)
+
+    return min((1, 1000), key=distancia)
+
+
+def capital(ticker: str, ano_inicio: int | None = None, ano_fim: int | None = None) -> pd.DataFrame:
+    """Número de ações do capital integralizado e em tesouraria por trimestre (ITR e DFP).
+
+    Parte das companhias informa em milhares sem indicar isso no arquivo. A escala é inferida
+    pelo total de ações do FRE e o resultado sai sempre em unidades; nesses casos a precisão é
+    de mil ações. Sem FRE para comparar, os valores saem como informados, com um aviso no log.
+    Default: ano corrente e o anterior.
+    Algumas companhias (ex. Vale em 2026) informam o total já sem as ações em tesouraria.
+    Colunas: ticker, data, on, pn, total, tesouro_on, tesouro_pn, tesouro_total.
+    """
+    ticker = ticker.strip().upper()
+    ano_fim = ano_fim or datetime.date.today().year
+    if ano_inicio is None:
+        ano_inicio = ano_fim - 1
+    anos = range(ano_inicio, ano_fim + 1)
+
+    emp = empresa(ticker)
+    logger.debug('cvm: %s capital %d-%d (%s)', ticker, ano_inicio, ano_fim, emp['nome'])
+
+    frames = [
+        _csv_empresa(doc, 'composicao_capital', ano, 'CNPJ_CIA', emp['cnpj'])
+        for ano in anos
+        for doc in ('ITR', 'DFP')
+    ]
+    frames = [f for f in frames if not f.empty]
+    if not frames:
+        return pd.DataFrame(columns=COLUNAS_CAPITAL)
+
+    df = pd.concat(frames, ignore_index=True)
+    df = df.assign(VERSAO=df['VERSAO'].astype(int)).sort_values(['DT_REFER', 'VERSAO'])
+    df = df.drop_duplicates('DT_REFER', keep='last')
+
+    quantidades = df[list(_QUANTIDADES)].apply(pd.to_numeric, errors='coerce').fillna(0)
+    referencias = _referencias_capital(emp['cnpj'], anos)
+    if not referencias:
+        logger.warning(
+            'cvm: %s sem FRE para conferir a escala; ações como informadas (podem estar em milhares)',
+            ticker,
+        )
+    escala = quantidades['QT_ACAO_TOTAL_CAP_INTEGR'].map(lambda t: _escala_acoes(t, referencias))
+    if (escala == 1000).any():
+        logger.info(
+            'cvm: %s informa ações em milhares em %d de %d datas, convertido para unidades',
+            ticker,
+            (escala == 1000).sum(),
+            len(escala),
+        )
+
+    out = quantidades.mul(escala, axis=0).astype('int64').rename(columns=_QUANTIDADES)
+    out.insert(0, 'data', df['DT_REFER'])
+    out.insert(0, 'ticker', ticker)
+    out = out[COLUNAS_CAPITAL].reset_index(drop=True)
+    logger.debug('cvm: %s capital -> %d linhas', ticker, len(out))
     return out
