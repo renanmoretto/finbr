@@ -41,7 +41,13 @@ def titulos(
 ) -> None:
     with erro_de_uso():
         data = tesouro.titulos(titulo, vencimento)
-    emit(data, fmt=fmt, output=output, title=f'Tesouro Direto — {data["data"].iloc[0]}')
+    emit(
+        data,
+        fmt=fmt,
+        output=output,
+        title=f'Tesouro Direto — {data["data"].iloc[0]}',
+        opcionais=['data', 'titulo', 'pu_base'],
+    )
 
 
 @app.command(help='Taxas e preços diários de um título do Tesouro Direto, desde 2004.')
@@ -56,7 +62,13 @@ def historico(
     with erro_de_uso():
         data = tesouro.historico(titulo, vencimento, parse_date(since), parse_date(until))
     nome = f'{titulo} {vencimento}' if data.empty else data['nome'].iloc[0]
-    emit(data, fmt=fmt, output=output, title=f'{nome} — histórico')
+    emit(
+        data,
+        fmt=fmt,
+        output=output,
+        title=f'{nome} — histórico',
+        opcionais=['titulo', 'nome', 'vencimento'],
+    )
 
 
 @app.command(help='Negócios e volume no mercado secundário (Banco Central), desde 2003.')
@@ -79,4 +91,15 @@ def negociacoes(
         data = tesouro.negociacoes(titulo, vencimento, parse_date(since), parse_date(until))
     if not completo:
         data = data[_RESUMO]
-    emit(data, fmt=fmt, output=output, title='Negociações no mercado secundário')
+    titulo_tabela = 'Negociações no mercado secundário'
+    opcionais = [c for c in reversed(data.columns) if c not in _RESUMO]
+    if data['data'].nunique() == 1:
+        titulo_tabela += f' — {data["data"].iloc[0]}'
+        opcionais.append('data')
+    emit(
+        data,
+        fmt=fmt,
+        output=output,
+        title=titulo_tabela,
+        opcionais=[*opcionais, 'operacoes', 'quantidade', 'pu_med'],
+    )

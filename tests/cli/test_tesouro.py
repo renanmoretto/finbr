@@ -1,4 +1,5 @@
 import datetime
+import io
 import json
 import re
 import unittest
@@ -6,9 +7,10 @@ from unittest import mock
 
 import pandas as pd
 import requests
+from rich.console import Console
 from typer.testing import CliRunner
 
-from finbr.cli import app
+from finbr.cli import _output, app
 from finbr.cli._tesouro import _RESUMO
 
 PRECOS = pd.DataFrame([{'data': '2026-12-23', 'nome': 'Tesouro IPCA+ 2035', 'taxa_compra': 0.0737}])
@@ -46,6 +48,31 @@ class TestTesouro(unittest.TestCase):
         m.assert_called_with('LTN', None, None, datetime.date(2026, 12, 1))
         assert list(json.loads(resumo.output)[0]) == _RESUMO
         assert json.loads(completo.output)[0]['isin'] == 'BRLTN'
+
+    def test_negociacoes_cabem_em_80_colunas(self):
+        linha = {
+            'titulo': 'NTN-B',
+            'parte': 'principal',
+            'vencimento': '2028-08-15',
+            'operacoes': 1000,
+            'quantidade': 12190159,
+            'volume': 974313847.78,
+            'pu_med': 20571.1944,
+            'taxa_med': 0.135164,
+            'isin': 'BRSTNCNTB0A6',
+        }
+        negocios = pd.DataFrame([{'data': d, **linha} for d in ('2026-12-22', '2026-12-23')])
+        for dias in (1, 2):
+            saida = io.StringIO()
+            with (
+                mock.patch('finbr.tesouro.negociacoes', return_value=negocios.iloc[:dias]),
+                mock.patch.object(_output, 'console', Console(file=saida, width=80)),
+            ):
+                r = self._run('negociacoes', '--completo', '-f', 'table')
+            assert r.exit_code == 0, r.output
+            assert '974,313,847.78' in saida.getvalue() and '2028-08-15' in saida.getvalue()
+            assert '2026-12-22' in saida.getvalue()
+            assert '…' not in saida.getvalue()
 
     def test_filtro_errado_e_erro_de_uso(self):
         with mock.patch('finbr.tesouro.titulos', side_effect=ValueError('título não encontrado')):

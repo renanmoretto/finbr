@@ -10,15 +10,19 @@ Princípios:
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from rich.cells import cell_len
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
+
+logger = logging.getLogger(__name__)
 
 console = Console()
 err_console = Console(stderr=True)
@@ -73,13 +77,57 @@ def _to_dataframe(data: Any) -> pd.DataFrame:
     return pd.DataFrame({'valor': [data]})
 
 
-def _render_table(df: pd.DataFrame, title: str | None = None) -> None:
+def _largura(cabecalho: str, celulas: list[str | Text]) -> int:
+    linhas = [*cabecalho.split('\n'), *(str(c) for c in celulas)]
+    return max(cell_len(linha) for linha in linhas)
+
+
+def _render_ajustada(df: pd.DataFrame, opcionais: list[str], title: str | None) -> None:
+    """Em terminal estreito, quebra os cabeçalhos e esconde `opcionais`, na ordem, até caber."""
+    celulas = {str(c): [_fmt_cell(v) for v in df[c].tolist()] for c in df.columns}
+    cabecalhos = {c: c for c in celulas}
+
+    def cabe() -> bool:
+        larguras = [_largura(cabecalhos[c], celulas[c]) for c in celulas]
+        return sum(larguras) + 3 * len(larguras) + 1 <= console.width
+
+    if not cabe():
+        cabecalhos = {c: c.replace('_', '_\n') for c in celulas}
+    ocultas = []
+    for col in opcionais:
+        if cabe():
+            break
+        if col in celulas:
+            del celulas[col]
+            ocultas.append(col)
+
+    legenda = None
+    if ocultas:
+        logger.debug('tabela: %d colunas de largura, ocultas %s', console.width, ocultas)
+        legenda = f'Colunas ocultas: {", ".join(ocultas)}. Use -f csv ou -f json para ver todas.'
+
+    table = Table(title=title, caption=legenda, header_style='bold cyan', show_lines=False)
+    for col, valores in celulas.items():
+        tem_texto = any(ch.isalpha() for v in valores for ch in str(v))
+        table.add_column(cabecalhos[col], no_wrap=not tem_texto)
+    for linha in zip(*celulas.values()):
+        table.add_row(*linha)
+    console.print(table)
+
+
+def _render_table(
+    df: pd.DataFrame, title: str | None = None, opcionais: list[str] | None = None
+) -> None:
     if df.empty:
         console.print('[dim]sem resultados[/dim]')
         return
 
     vazias = (df.isna() | (df == '')).all().to_numpy()
     df = df.loc[:, ~vazias]
+
+    if opcionais is not None:
+        _render_ajustada(df, opcionais, title)
+        return
 
     table = Table(title=title, header_style='bold cyan', show_lines=False)
 
@@ -146,8 +194,12 @@ def emit(
     fmt: Format = Format.auto,
     output: Path | None = None,
     title: str | None = None,
+    opcionais: list[str] | None = None,
 ) -> None:
-    """Ponto único de saída — chama isto no fim de cada comando."""
+    """Ponto único de saída — chama isto no fim de cada comando.
+
+    `opcionais` são as colunas que a tabela pode esconder se o terminal for estreito.
+    """
     resolved = _resolve_format(fmt, output)
 
     # JSON: serializa diretamente (preserva estrutura aninhada)
@@ -191,4 +243,4 @@ def emit(
         return
 
     # table
-    _render_table(df, title=title)
+    _render_table(df, title=title, opcionais=opcionais)
