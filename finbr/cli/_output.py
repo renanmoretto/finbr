@@ -18,6 +18,7 @@ from typing import Any
 import pandas as pd
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 console = Console()
 err_console = Console(stderr=True)
@@ -104,9 +105,11 @@ def _render_table(df: pd.DataFrame, title: str | None = None) -> None:
     console.print(table)
 
 
-def _fmt_cell(v: Any) -> str:
+def _fmt_cell(v: Any) -> str | Text:
     if v is None:
         return ''
+    if isinstance(v, str) and v.startswith(('http://', 'https://')):
+        return Text(v, style=f'link {v}')
     if isinstance(v, float):
         if pd.isna(v):
             return ''
