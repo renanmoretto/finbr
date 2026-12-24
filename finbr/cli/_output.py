@@ -122,6 +122,10 @@ def _fmt_cell(v: Any) -> str | Text:
     return str(v)
 
 
+def _registros(df: pd.DataFrame) -> list[dict]:
+    return df.astype(object).where(df.notna(), None).to_dict(orient='records')
+
+
 def _default_json(obj: Any) -> Any:
     import datetime as _dt
 
@@ -147,9 +151,9 @@ def emit(
     if resolved == Format.json:
         if isinstance(data, pd.DataFrame):
             sem_indice = isinstance(data.index, pd.RangeIndex)
-            payload = data.reset_index(drop=sem_indice).to_dict(orient='records')
+            payload = _registros(data.reset_index(drop=sem_indice))
         elif isinstance(data, pd.Series):
-            payload = data.reset_index().to_dict(orient='records')
+            payload = _registros(data.reset_index())
         else:
             payload = data
         text = json.dumps(payload, ensure_ascii=False, indent=2, default=_default_json)
