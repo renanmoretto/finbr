@@ -11,6 +11,14 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 URL = 'https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/'
 
 
+_PREFIXO = re.compile(r'^[^(]*\([^)]*\)\s*(?:\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\s*)?(?:-\s+)?')
+
+
+def _titulo(headline: str) -> str:
+    titulo = ' '.join(_PREFIXO.sub('', headline).split())
+    return titulo or headline
+
+
 @dataclass
 class NoticiaB3:
     def __init__(self, _dict: dict):
@@ -21,10 +29,7 @@ class NoticiaB3:
         self.headline = _dict['headline']
         self.id = _dict['id']
 
-        try:
-            self.titulo = ''.join(_dict['headline'].split('-')[1:])
-        except IndexError:
-            self.titulo = 'na'
+        self.titulo = _titulo(_dict['headline'])
 
         try:
             self.empresa = _dict['headline'].split(' - ')[0]

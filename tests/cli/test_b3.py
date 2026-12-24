@@ -39,3 +39,19 @@ class TestNoticias(unittest.TestCase):
     def test_sem_noticias_avisa(self):
         with self.assertLogs('finbr.cli._b3', 'WARNING'):
             assert self._tickers('ZZZZ3') == []
+
+
+class TestTitulo(unittest.TestCase):
+    def test_formatos_da_b3(self):
+        casos = {
+            'PETROBRAS (PETR-N2) - Fato Relevante - 22/12/26': 'Fato Relevante - 22/12/26',
+            'ISEC (IMWL) CRI E:301 S:1(s) ATA AGE - 23/12/2026 15:00': (
+                'CRI E:301 S:1(s) ATA AGE - 23/12/2026 15:00'
+            ),
+            'IT NOW DIVD (DIVD) 54.314.981/0001-70 - Dados diarios  - 21/12/2026': (
+                'Dados diarios - 21/12/2026'
+            ),
+            'EMISSORES EM SITUACAO ESPECIAL': 'EMISSORES EM SITUACAO ESPECIAL',
+        }
+        for headline, titulo in casos.items():
+            assert _noticia(headline).titulo == titulo
