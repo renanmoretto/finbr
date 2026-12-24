@@ -8,9 +8,10 @@ from typing import Optional
 import typer
 
 from ..b3 import indices
+from ._grupo import grupo_com_verbo_padrao
 from ._output import Format, emit
 
-app = typer.Typer(no_args_is_help=True)
+app = typer.Typer(cls=grupo_com_verbo_padrao('composicao'), no_args_is_help=True)
 
 
 @app.callback(invoke_without_command=True)

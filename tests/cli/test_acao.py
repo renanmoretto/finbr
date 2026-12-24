@@ -101,6 +101,24 @@ class TestAcaoCli(unittest.TestCase):
         assert r.exit_code == 0, r.output
         m.assert_called_once_with('AAAA3')
 
+    def test_flags_depois_do_ticker_sem_verbo(self):
+        for args in (
+            ['aaaa3', '-f', 'json'],
+            ['aaaa3', '--format', 'json'],
+            ['aaaa3', '--format=json'],
+        ):
+            with self.subTest(args=args):
+                with mock.patch('finbr.fundamentus.detalhes', return_value={'nome': 'X'}) as m:
+                    r = self.runner.invoke(app, ['acao', *args])
+                assert r.exit_code == 0, r.output
+                assert json.loads(r.output) == {'nome': 'X'}
+                m.assert_called_once_with('AAAA3')
+
+    def test_verbo_desconhecido_continua_erro(self):
+        r = self.runner.invoke(app, ['acao', 'AAAA3', 'xyz', '-f', 'json'])
+        assert r.exit_code == 2
+        assert 'xyz' in r.output
+
     def test_resultados_cvm(self):
         df = pd.DataFrame([['PETR4', '2024-12-31', '3.01', 'Receita', 1.0]], columns=cvm.COLUNAS)
         with mock.patch('finbr.cvm.demonstracao', return_value=df) as m:

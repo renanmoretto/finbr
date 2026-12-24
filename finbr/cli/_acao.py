@@ -19,11 +19,12 @@ import typer
 
 from .. import _yf, cvm, fundamentus
 from ._dates import parse_date
+from ._grupo import grupo_com_verbo_padrao
 from ._output import Format, emit
 
 logger = logging.getLogger(__name__)
 
-app = typer.Typer(no_args_is_help=True)
+app = typer.Typer(cls=grupo_com_verbo_padrao('info'), no_args_is_help=True)
 
 _OHLCV = ['Open', 'High', 'Low', 'Close', 'Volume']
 
