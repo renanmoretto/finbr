@@ -155,7 +155,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ```
 
 - Diretório: `~/.cache/finbr` (ou `$XDG_CACHE_HOME/finbr`; `FINBR_CACHE_DIR` sobrescreve).
-- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram; títulos públicos 3h, e meses encerrados de `negociacoes` não expiram.
+- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira (o que foi baixado antes do fechamento é baixado de novo); ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram; títulos públicos 3h, e meses encerrados de `negociacoes` não expiram.
 - Vale também para o uso como biblioteca (`sgs.get`, `cotahist.get`, `cotahist.get_ano`).
 
 ## Exemplos
