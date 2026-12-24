@@ -100,7 +100,8 @@ def _resolve_multi(
     obj = ctx.obj or {}
     tickers = obj.get('tickers')
     if not tickers:
-        raise typer.BadParameter('ticker é obrigatório (use `finbr acao <TICKER> <verbo>`)')
+        grupo = ctx.parent.info_name if ctx.parent else 'acao'
+        raise typer.BadParameter(f'ticker é obrigatório (use `finbr {grupo} <TICKER> <verbo>`)')
     final_fmt = fmt if fmt != Format.auto else obj.get('fmt', Format.auto)
     final_out = output if output is not None else obj.get('output')
     return tickers, final_fmt, final_out
