@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typer
 
-from . import _acao, _b3, _cache, _di1, _dus, _fii, _indice, _macro, _screener
+from . import _acao, _b3, _bdr, _cache, _di1, _dus, _fii, _indice, _macro, _screener
 
 app = typer.Typer(
     name='finbr',
@@ -20,11 +20,14 @@ app.add_typer(
     name='fii',
     help='Fundos imobiliários (informes da CVM, proventos, documentos, relatórios).',
 )
+app.add_typer(_bdr.app, name='bdr', help='BDRs (cadastro na B3, liquidez, preços).')
 app.add_typer(_indice.app, name='indice', help='Preços e composição de índices da B3.')
 app.add_typer(_macro.app, name='macro', help='Indicadores macro (CDI, SELIC, IPCA, séries SGS).')
 app.add_typer(_di1.app, name='di1', help='Contratos futuros de DI1.')
 app.add_typer(_b3.app, name='b3', help='Dados direto da B3 (cotahist, notícias).')
-app.add_typer(_cache.app, name='cache', help='Cache em disco dos downloads (COTAHIST, SGS, CVM, FIIs).')
+app.add_typer(
+    _cache.app, name='cache', help='Cache em disco dos downloads (COTAHIST, SGS, CVM, FIIs, BDRs).'
+)
 app.add_typer(_dus.app, name='dus', help='Utilitários de dias úteis (calendário B3).')
 app.command('screener', help='Screener de ações da B3.')(_screener.screener)
 
