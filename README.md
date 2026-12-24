@@ -206,6 +206,8 @@ finbr fii HGLG11,KNCR11 precos --since -1y
 
 Em `resultados`, `contabil` segue a competência e `financeiro` o caixa, que é a base da distribuição. As linhas a partir de "Resultado líquido acumulado no trimestre/semestre" acumulam o semestre no 2º e no 4º trimestre; as demais são só do trimestre.
 
+`relatorio` baixa o documento do FNET (o sistema de documentos de fundos da B3 e da CVM) e devolve o texto, sem precisar abrir o PDF. Sem opções, traz o relatório gerencial mais recente; `--tipo` escolhe outro tipo (`"informe trimestral"`, `"demonstrações financeiras"`, assembleia...) e `--id` um documento específico da lista de `documentos`. Gráficos e imagens não viram texto, e PDFs escaneados saem vazios. Com `-f json`, o texto vem separado por página.
+
 ### BDRs
 
 ```bash
@@ -219,8 +221,6 @@ O cadastro vem da lista de BDRs da B3 e a liquidez, dos arquivos diários do COT
 `spread_fechamento_mediano` e `spread_fechamento_maximo` comparam as melhores ofertas de compra e venda **no fechamento** de cada pregão, em fração do preço (`0.004` = 0,4%). Não são a média do dia: durante o pregão, com a bolsa de origem aberta, o spread pode ser bem diferente.
 
 A paridade com a ação no exterior não está incluída, porque a B3 não publica a proporção de cada BDR em uma fonte aberta confiável.
-
-`relatorio` baixa o documento do FNET (o sistema de documentos de fundos da B3 e da CVM) e devolve o texto, sem precisar abrir o PDF. Sem opções, traz o relatório gerencial mais recente; `--tipo` escolhe outro tipo (`"informe trimestral"`, `"demonstrações financeiras"`, assembleia...) e `--id` um documento específico da lista de `documentos`. Gráficos e imagens não viram texto, e PDFs escaneados saem vazios. Com `-f json`, o texto vem separado por página.
 
 ### Índices
 
