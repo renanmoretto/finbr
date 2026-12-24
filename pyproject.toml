@@ -1,6 +1,6 @@
 [project]
 name = "finbr"
-version = "0.6.0"
+version = "0.7.0"
 description = "CLI e biblioteca Python para dados do mercado financeiro brasileiro: ações B3, fundos imobiliários (FIIs), demonstrações financeiras (CVM), Ibovespa, CDI, SELIC, IPCA, DI1, COTAHIST. Saída JSON/CSV para humanos e agentes de IA."
 authors = [
     {name = "Renan Moretto", email = "renan_moretto@outlook.com"}
