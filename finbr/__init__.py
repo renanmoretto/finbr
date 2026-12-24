@@ -5,6 +5,7 @@ from . import correcao
 from . import cvm
 from . import dias_uteis
 from . import dias_uteis as dus  # para "from finbr import dus"
+from . import fii
 from . import fundamentus
 from . import sgs
 from ._yf import precos
