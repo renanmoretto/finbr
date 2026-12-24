@@ -2,8 +2,6 @@
 
 **CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
 
-> **English:** finbr is a command-line tool and Python library for Brazilian financial market data — B3 stocks (fundamentals, dividends, financial statements, prices), real estate funds (FIIs: balance sheet, holdings, properties, distributions and the full text of manager reports), Ibovespa and other indices, Central Bank macro series (CDI, SELIC, IPCA, any SGS series), DI1 futures, COTAHIST files, the B3 business-day calendar and a stock screener. No API key, no signup. JSON/CSV output makes it a drop-in data source for scripts and personal AI agents (Grok Bot, Muse, Dots, Claude Duet and others). Try it: `uvx finbr macro cdi`. Commands and docs are in Portuguese.
-
 ```bash
 $ finbr macro cdi
 0.144
