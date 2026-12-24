@@ -13,7 +13,7 @@ from .. import ipca as _ipca
 from .. import selic as _selic
 from .. import sgs as _sgs
 from ._dates import parse_date
-from ._output import Format, emit
+from ._output import Format, emit, emit_valor
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -21,15 +21,19 @@ app = typer.Typer(no_args_is_help=True)
 @app.command(help='Taxa CDI atual.')
 def cdi(
     ao_ano: bool = typer.Option(True, '--ao-ano/--diario', help='Anualizada (default) ou diária.'),
+    fmt: Format = typer.Option(Format.auto, '--format', '-f'),
+    output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    typer.echo(_cdi(ao_ano=ao_ano))
+    emit_valor('cdi', _cdi(ao_ano=ao_ano), fmt, output)
 
 
 @app.command(help='Taxa SELIC atual.')
 def selic(
     ao_ano: bool = typer.Option(True, '--ao-ano/--diaria'),
+    fmt: Format = typer.Option(Format.auto, '--format', '-f'),
+    output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    typer.echo(_selic(ao_ano=ao_ano))
+    emit_valor('selic', _selic(ao_ano=ao_ano), fmt, output)
 
 
 @app.command(help='IPCA mensal (histórico).')

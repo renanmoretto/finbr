@@ -244,3 +244,20 @@ def emit(
 
     # table
     _render_table(df, title=title, opcionais=opcionais)
+
+
+def emit_valor(
+    nome: str,
+    valor: Any,
+    fmt: Format = Format.auto,
+    output: Path | None = None,
+    texto: str | None = None,
+) -> None:
+    """Saída dos comandos de um valor só: puro por padrão, com `nome` nos demais formatos."""
+    if fmt == Format.auto and output is None:
+        print(valor if texto is None else texto)
+        return
+    if _resolve_format(fmt, output) == Format.json:
+        emit({nome: valor}, fmt=fmt, output=output)
+        return
+    emit([{nome: valor}], fmt=fmt, output=output)

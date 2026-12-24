@@ -8,7 +8,7 @@ from typing import Optional
 import typer
 
 from .. import _cache
-from ._output import Format, emit
+from ._output import Format, emit, emit_valor
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -22,5 +22,10 @@ def info(
 
 
 @app.command(help='Apaga todos os arquivos em cache.')
-def limpar() -> None:
-    typer.echo(f'{_cache.limpar()} arquivo(s) removido(s) de {_cache.diretorio()}')
+def limpar(
+    fmt: Format = typer.Option(Format.auto, '--format', '-f'),
+    output: Optional[Path] = typer.Option(None, '--output', '-o'),
+) -> None:
+    removidos = _cache.limpar()
+    texto = f'{removidos} arquivo(s) removido(s) de {_cache.diretorio()}'
+    emit_valor('removidos', removidos, fmt, output, texto=texto)
