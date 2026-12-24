@@ -7,7 +7,7 @@ import pandas as pd
 import requests
 
 from finbr import fii
-from finbr.fii import _b3, _cvm
+from finbr.fii import _b3, _contas, _cvm
 
 CNPJ = '11.728.688/0001-47'
 OUTRO = '00.000.000/0001-00'
@@ -145,3 +145,77 @@ class TestInfoEIndicadores(unittest.TestCase):
     def test_info_sem_informe(self):
         with _com_b3(), _com_tabelas({}), self.assertLogs('finbr.fii', 'WARNING'):
             assert fii.info('HGLG11')['cnpj'] == CNPJ
+
+
+class TestBalanco(unittest.TestCase):
+    def _tabelas(self):
+        def mes(data, **contas):
+            return _linha(data, **{'CRI': '', 'CRI_CRA': '', 'FII': '0', **contas})
+
+        datas = ('2026-01-01', '2026-02-01')
+        return {
+            ('mensal', 'geral', 2026): [_linha(d) for d in datas],
+            ('mensal', 'complemento', 2026): [
+                _linha(d, Valor_Ativo='100', Patrimonio_Liquido='90') for d in datas
+            ],
+            ('mensal', 'ativo_passivo', 2026): [
+                mes('2026-01-01', CRI='7'),
+                mes('2026-02-01', CRI='0', CRI_CRA='8', Outras_Cotas_FI='3', FDIC='2'),
+            ],
+        }
+
+    def _balanco(self, *args, **kw):
+        ano = mock.patch('finbr.fii._anos', return_value=range(2026, 2027))
+        with _com_b3(), _com_tabelas(self._tabelas()), ano:
+            return fii.balanco('hglg11', *args, **kw)
+
+    def test_so_a_ultima_data_na_ordem_do_formulario(self):
+        df = self._balanco()
+        assert df.columns.tolist() == fii.COLUNAS_BALANCO
+        assert df['data'].unique().tolist() == ['2026-02-28']
+        assert df['conta'].tolist() == ['1', '2', '10.9', '10.10', '10.16']
+        assert df['valor'].tolist() == [100, 90, 2, 3, 8]
+
+    def test_historico_le_cri_na_coluna_antiga(self):
+        df = self._balanco(2026, 2026)
+        cri = df[df['conta'] == '10.16']
+        assert cri[['data', 'valor']].values.tolist() == [['2026-01-31', 7], ['2026-02-28', 8]]
+
+    def test_completo_inclui_zeradas(self):
+        df = self._balanco(completo=True)
+        assert len(df) == len(_contas.BALANCO)
+        assert df.loc[df['conta'] == '10.8', 'valor'].tolist() == [0]
+
+    def test_sem_informe(self):
+        with _com_b3(), _com_tabelas({}), self.assertRaisesRegex(ValueError, 'sem informe mensal'):
+            fii.balanco('HGLG11', 2020, 2020)
+
+
+class TestResultados(unittest.TestCase):
+    def test_contabil_e_financeiro(self):
+        linha = _linha(
+            '2026-09-30',
+            Receita_Aluguel_Investimento_Contabil='158.5',
+            Receita_Aluguel_Investimento_Financeiro='161.9',
+            Resultado_Liquido_Renda_Contabil='1',
+            Resultado_Liquido_Renda_Investimento_Financeiro='2',
+            Taxa_Administracao_Contabil='0',
+            Taxa_Administracao_Financeiro='',
+            Rendimentos_Declarados='160',
+        )
+        tabelas = {('trimestral', 'resultado_contabil_financeiro', 2026): [linha]}
+        with _com_b3(), _com_tabelas(tabelas):
+            df = fii.resultados('hglg11', 2026, 2026)
+            completo = fii.resultados('hglg11', 2026, 2026, completo=True)
+            vazio = fii.resultados('hglg11', 2020, 2020)
+        assert df.columns.tolist() == fii.COLUNAS_RESULTADOS
+        assert df['data'].unique().tolist() == ['2026-09-30']
+        assert df['descricao'].tolist() == [
+            'Receitas de aluguéis',
+            'Resultado líquido de imóveis para renda',
+            'Rendimentos declarados',
+        ]
+        assert df['contabil'].tolist()[:2] == [158.5, 1] and pd.isna(df['contabil'].iloc[2])
+        assert df['financeiro'].tolist() == [161.9, 2, 160]
+        assert len(completo) == len(_contas.RESULTADOS)
+        assert vazio.empty and vazio.columns.tolist() == fii.COLUNAS_RESULTADOS
