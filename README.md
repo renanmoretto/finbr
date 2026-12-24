@@ -123,6 +123,10 @@ Flags universais:
 - `-f, --format {auto,table,json,csv,parquet}` — formato explícito.
 - `-o, --output FILE` — salva em arquivo (formato inferido da extensão).
 
+Comandos que devolvem um valor só, como `macro cdi`, `dus proximo` e `di1 DI1F27 dias`, imprimem o valor puro. Com `-f json`, ele vem com nome: `{"cdi": 0.1365}`.
+
+As tabelas de `finbr tesouro` escondem colunas quando o terminal é estreito e listam embaixo quais ficaram de fora. CSV, JSON e Parquet não mudam com a largura.
+
 ## Datas flexíveis
 
 Onde for aceitar uma data, vale:
@@ -238,6 +242,7 @@ finbr indice SMLL precos --ano-inicio 2015 --ano-fim 2023
 ```bash
 finbr macro cdi                          # CDI ao ano
 finbr macro cdi --diario                 # CDI diário
+finbr macro cdi -f json                  # {"cdi": 0.1365}
 finbr macro selic
 finbr macro ipca --since -5y             # IPCA mensal dos últimos 5 anos
 finbr macro serie 12 --since 2024-01-01  # série SGS arbitrária
