@@ -170,6 +170,39 @@ def proventos(ticker: str) -> list[dict]:
     return data
 
 
+def _data_br(texto: str) -> str:
+    return datetime.datetime.strptime(texto.strip(), '%d/%m/%Y').date().isoformat()
+
+
+def proventos_fii(ticker: str) -> list[dict]:
+    """Rendimentos e amortizações de um FII, em reais por cota, do mais recente ao mais antigo."""
+    response = _request(f'{URL}/fii_proventos.php?papel={ticker}&tipo=2')
+    tabela = BeautifulSoup(response.text, 'html.parser').find('table')
+    if tabela is None:
+        logger.debug('fundamentus: sem proventos para %s', ticker)
+        return []
+
+    data = []
+    for tr in tabela.find_all('tr'):
+        celulas = [td.get_text(strip=True) for td in tr.find_all('td')]
+        if not celulas:
+            continue
+        try:
+            data_com, tipo, pagamento, valor = celulas
+            data.append(
+                {
+                    'data_com': _data_br(data_com),
+                    'data_pagamento': _data_br(pagamento) if pagamento.strip('- ') else None,
+                    'tipo': tipo,
+                    'valor': float(valor.replace('.', '').replace(',', '.')),
+                }
+            )
+        except ValueError as e:
+            logger.warning('fundamentus: provento ignorado de %s: %s (%s)', ticker, celulas, e)
+    logger.debug('fundamentus: %d proventos de %s', len(data), ticker)
+    return data
+
+
 def resultados_trimestrais(ticker: str) -> list[dict]:
     response = _request(f'{URL}/resultados_trimestrais.php?papel={ticker}')
 
