@@ -254,9 +254,12 @@ finbr di1 DI1F26 dv01 0.12               # DV01
 ```bash
 finbr b3 cotahist dia 2024-10-15         # cotações de um pregão
 finbr b3 cotahist ano 2024 -o 2024.parquet
+finbr b3 cotahist ano 2024 --ticker PETR4,AAPL34 -o 2024.csv   # só estes códigos
 finbr b3 noticias                        # plantão de hoje
 finbr b3 noticias --since -7d --ticker PETR4
 ```
+
+Preços e volume do COTAHIST vêm em reais. `--ticker` aceita ações, FIIs e BDRs e compara o código exato: o fracionário (`PETR4F`) é outro código.
 
 ### Dias úteis
 
