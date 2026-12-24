@@ -1,6 +1,6 @@
 # finbr
 
-**CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), BDRs, demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
+**CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), BDRs, títulos públicos (Tesouro Direto), demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
 
 ```bash
 $ finbr macro cdi
@@ -80,6 +80,8 @@ Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro e
 | Quais CRIs o KNCR11 tem na carteira? (CVM) | `finbr fii KNCR11 ativos -f json` |
 | Vacância e área dos imóveis do HGLG11 (CVM) | `finbr fii HGLG11 imoveis -f json` |
 | O BDR da SAP tem liquidez? (B3) | `finbr bdr SAPP34 -f json` |
+| Quanto paga o Tesouro IPCA+ 2035? | `finbr tesouro titulos --titulo ipca --vencimento 2035 -f json` |
+| Como a taxa do Tesouro Prefixado 2032 variou no último ano? | `finbr tesouro historico prefixado 2032 --since -1y -f csv` |
 | Notícias da PETR4 na última semana | `finbr b3 noticias --since -7d --ticker PETR4 -f json` |
 | Quantos dias úteis até o vencimento do DI1F27? | `finbr di1 DI1F27 dias` |
 
@@ -93,6 +95,7 @@ finbr fii <ticker> [verbo]    — info, indicadores, balanco, resultados, ativos
 finbr bdr <ticker> [verbo]    — info (cadastro e liquidez), precos
 finbr indice <nome> [verbo]   — precos, composicao
 finbr macro <verbo>           — cdi, selic, ipca, acumulado, corrigir, serie, buscar, info
+finbr tesouro <verbo>         — titulos, historico, negociacoes
 finbr di1 <ticker> <verbo>    — vencimento, dias, taxa, pu, dv01
 finbr b3 cotahist <dia|ano>   — arquivos COTAHIST da B3
 finbr b3 noticias             — plantão de notícias
@@ -143,7 +146,7 @@ finbr dus delta today -n -5
 
 ## Cache
 
-Downloads de COTAHIST, séries do SGS, arquivos da CVM, documentos de FIIs e cadastro de BDRs ficam em cache em disco, então repetir um comando é instantâneo.
+Downloads de COTAHIST, séries do SGS, arquivos da CVM, documentos de FIIs, cadastro de BDRs e dados de títulos públicos ficam em cache em disco, então repetir um comando é instantâneo.
 
 ```bash
 finbr cache info                         # onde está e quanto ocupa
@@ -152,7 +155,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ```
 
 - Diretório: `~/.cache/finbr` (ou `$XDG_CACHE_HOME/finbr`; `FINBR_CACHE_DIR` sobrescreve).
-- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram.
+- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram; títulos públicos 3h, e meses encerrados de `negociacoes` não expiram.
 - Vale também para o uso como biblioteca (`sgs.get`, `cotahist.get`, `cotahist.get_ano`).
 
 ## Exemplos
@@ -254,6 +257,27 @@ finbr macro corrigir 1000 --de 2020-01 --ate 2023-12 --indice igpm
 
 Índices mensais contam do mês de `--de` ao mês de `--ate`, ambos inclusive; os diários (CDI, SELIC) vão de `--de` (inclusive) a `--ate` (exclusive) — a mesma convenção da Calculadora do Cidadão do Banco Central. A saída mostra o período efetivamente usado.
 
+### Títulos públicos
+
+```bash
+finbr tesouro titulos                    # taxas e preços de todos os títulos do Tesouro Direto
+finbr tesouro titulos --titulo ipca --vencimento 2035
+finbr tesouro titulos --titulo NTN-F     # também aceita a sigla
+finbr tesouro historico "ipca+" 2035 --since -1y       # taxa e preço por dia
+finbr tesouro historico prefixado 2008-07              # títulos vencidos, desde dez/2004
+finbr tesouro negociacoes                # mercado secundário, último dia publicado
+finbr tesouro negociacoes --titulo LTN --since -1m -f csv
+finbr tesouro negociacoes --titulo "NTN-B Principal" --completo
+```
+
+`titulos` e `historico` vêm do Tesouro Transparente: são os preços da manhã, publicados no dia útil seguinte, e não a cotação do momento. `taxa_compra` e `pu_compra` são de quem investe; `taxa_venda` e `pu_venda`, de quem resgata antes do vencimento; `pu_base` é o preço de venda para liquidação no mesmo dia. As taxas são ao ano, em fração (`0.0737` = 7,37%): nominais no Prefixado, acima da inflação no IPCA+ e acima da Selic no Tesouro Selic. O primeiro uso baixa ~15 MB.
+
+`vencimento` é a data do último pagamento. No Renda+ e no Educa+ ela não é o ano do nome: o Renda+ 2030 vence em 2049 e o Educa+ 2026, em 2030. A coluna `nome` traz o nome de venda.
+
+`negociacoes` vem do Banco Central e cobre os negócios registrados no Selic desde 2003, com volume em reais. NTN-B e NTN-F também são negociadas em pedaços, e `parte` separa o título `inteiro`, só o `principal` e cada `cupom`. O Banco Central só informa taxa para LTN e LFT; nas demais, use o PU. `--completo` acrescenta ISIN, mínimos, máximos e corretagem.
+
+Não estão incluídas as taxas indicativas, a curva de juros (ETTJ) e os índices IMA: são da ANBIMA, cujos termos não permitem acesso automatizado.
+
 ### DI1 (futuros)
 
 ```bash
@@ -316,7 +340,7 @@ finbr.ipca()                             # pd.DataFrame
 
 from finbr import sgs, dias_uteis
 from finbr.b3 import di1, indices, cotahist, plantao_noticias
-from finbr import bdr, cvm, fii, fundamentus
+from finbr import bdr, cvm, fii, fundamentus, tesouro
 
 sgs.get(12, data_inicio='2024-01-01')
 finbr.correcao.acumulado('ipca')         # IPCA 12 meses
@@ -331,13 +355,16 @@ fii.ativos('KNCR11')                     # carteira do último trimestre
 fii.relatorio('HGLG11')['paginas']       # texto do último relatório gerencial
 bdr.info('AAPL34')                      # cadastro e liquidez do BDR
 bdr.liquidez('AAPL34', pregoes=63)       # liquidez em outro período
+tesouro.titulos('ipca', 2035)            # taxas e preços do Tesouro Direto
+tesouro.historico('ipca+', 2035)         # série diária de um título
+tesouro.negociacoes('LTN')               # mercado secundário (Banco Central)
 di1.taxa('DI1F26', preco_unitario=95000)
 dias_uteis.proximo()
 ```
 
 ## Fontes de dados
 
-O `finbr` não hospeda dados: cada comando busca na fonte pública e devolve o resultado. Os dados pertencem às suas fontes — B3, Banco Central do Brasil (SGS e dados abertos), CVM (dados abertos), FNET (documentos de fundos), Fundamentus e Yahoo Finance — e o projeto não tem vínculo com nenhuma delas. Use com moderação e respeite os termos de uso de cada fonte. As requisições se identificam como `finbr/<versão>` no User-Agent. Nada aqui é recomendação de investimento.
+O `finbr` não hospeda dados: cada comando busca na fonte pública e devolve o resultado. Os dados pertencem às suas fontes — B3, Banco Central do Brasil (SGS, dados abertos e negociações do Demab), Tesouro Nacional (Tesouro Transparente), CVM (dados abertos), FNET (documentos de fundos), Fundamentus e Yahoo Finance — e o projeto não tem vínculo com nenhuma delas. Use com moderação e respeite os termos de uso de cada fonte. Os dados de títulos públicos são distribuídos pelo Tesouro Nacional e pelo Banco Central sob a [ODbL](https://opendatacommons.org/licenses/odbl/). As requisições se identificam como `finbr/<versão>` no User-Agent. Nada aqui é recomendação de investimento.
 
 ## Licença
 
