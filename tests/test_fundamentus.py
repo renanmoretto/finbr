@@ -8,6 +8,26 @@ def _pagina(html: str):
     return mock.patch('finbr.fundamentus._request', return_value=mock.Mock(text=html))
 
 
+class TestDetalhes(unittest.TestCase):
+    def _linha(self, label, valor):
+        return (
+            f'<td class="label"><span class="help">?</span><span class="txt">{label}</span></td>'
+            f'<td class="data"><span class="txt">{valor}</span></td>'
+        )
+
+    def test_acao(self):
+        with _pagina(self._linha('Papel', 'PETR4') + self._linha('Div. Yield', '7,5%')):
+            assert fundamentus.detalhes('PETR4') == {'papel': 'PETR4', 'div_yield': 0.075}
+
+    def test_fii_e_desconhecido(self):
+        html = self._linha('FII', 'HGLG11') + '<td class="label"></td>'
+        with _pagina(html), self.assertRaisesRegex(ValueError, 'use `finbr fii HGLG11`'):
+            fundamentus.detalhes('HGLG11')
+        with _pagina('Nenhum papel encontrado'):
+            with self.assertRaisesRegex(ValueError, 'ZZZZ3 não encontrado'):
+                fundamentus.detalhes('ZZZZ3')
+
+
 class TestProventosFii(unittest.TestCase):
     def test_proventos(self):
         def linha(*celulas):

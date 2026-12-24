@@ -87,9 +87,12 @@ def detalhes(ticker: str) -> dict:
     response = _request(f'{URL}/detalhes.php?papel={ticker}')
 
     soup = BeautifulSoup(response.text, 'html.parser')
-    labels = [
-        label.find('span', class_='txt').text for label in soup.find_all('td', class_='label')
-    ]
+    textos = [label.find('span', class_='txt') for label in soup.find_all('td', class_='label')]
+    labels = [texto.text for texto in textos if texto is not None]
+    if not labels:
+        raise ValueError(f'{ticker} não encontrado no Fundamentus')
+    if labels[0].strip() == 'FII':
+        raise ValueError(f'{ticker} é um fundo imobiliário; use `finbr fii {ticker}`')
 
     data = {}
     for label in labels:
