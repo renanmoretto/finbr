@@ -118,3 +118,45 @@ def resultados(
     with _erro_de_uso():
         data = fii.resultados(ticker, ano_inicio, ano_fim, completo=completo)
     _emit_informe(data, 'resultados', ticker, fmt, output)
+
+
+@app.command(help='Títulos na carteira: CRIs, cotas de FIIs, ações de SPEs etc.')
+def ativos(
+    ctx: typer.Context,
+    ano_inicio: Optional[int] = _DESDE,
+    ano_fim: Optional[int] = _ATE,
+    fmt: Format = _FMT,
+    output: Optional[Path] = _OUTPUT,
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    with _erro_de_uso():
+        data = fii.ativos(ticker, ano_inicio, ano_fim)
+    _emit_informe(data, 'ativos', ticker, fmt, output)
+
+
+@app.command(help='Imóveis: área, vacância, inadimplência e parte na receita.')
+def imoveis(
+    ctx: typer.Context,
+    ano_inicio: Optional[int] = _DESDE,
+    ano_fim: Optional[int] = _ATE,
+    fmt: Format = _FMT,
+    output: Optional[Path] = _OUTPUT,
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    with _erro_de_uso():
+        data = fii.imoveis(ticker, ano_inicio, ano_fim)
+    _emit_informe(data, 'imóveis', ticker, fmt, output)
+
+
+@app.command(help='Setor dos inquilinos e parte na receita, por imóvel.')
+def inquilinos(
+    ctx: typer.Context,
+    ano_inicio: Optional[int] = _DESDE,
+    ano_fim: Optional[int] = _ATE,
+    fmt: Format = _FMT,
+    output: Optional[Path] = _OUTPUT,
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    with _erro_de_uso():
+        data = fii.inquilinos(ticker, ano_inicio, ano_fim)
+    _emit_informe(data, 'inquilinos', ticker, fmt, output)

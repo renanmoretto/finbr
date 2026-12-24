@@ -46,9 +46,10 @@ class TestFii(unittest.TestCase):
                 )
             assert r.exit_code == 0, r.output
             m.assert_called_once_with('HGLG11', 2024, 2025, completo=True)
-        with mock.patch('finbr.fii.indicadores', return_value=df) as m:
-            assert self._run('HGLG11', 'indicadores').exit_code == 0
-        m.assert_called_once_with('HGLG11', None, None)
+        for verbo in ('indicadores', 'ativos', 'imoveis', 'inquilinos'):
+            with mock.patch(f'finbr.fii.{verbo}', return_value=df) as m:
+                assert self._run('HGLG11', verbo).exit_code == 0
+            m.assert_called_once_with('HGLG11', None, None)
 
     def test_informe_vazio_avisa(self):
         with mock.patch('finbr.fii.resultados', return_value=pd.DataFrame({'ticker': []})):
