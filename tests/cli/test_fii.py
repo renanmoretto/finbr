@@ -57,3 +57,20 @@ class TestFii(unittest.TestCase):
                 r = self._run('HGLG11', 'resultados', '-f', 'json')
         assert r.exit_code == 0
         assert 'sem resultados na CVM para HGLG11' in logs.output[0]
+
+    def test_proventos_e_precos(self):
+        df = pd.DataFrame({'ticker': ['HGLG11'], 'valor': [1.17]})
+        with mock.patch('finbr.fii.proventos', return_value=df) as m:
+            r = self._run('HGLG11', 'proventos', '-f', 'csv')
+        assert r.exit_code == 0 and '1.17' in r.output
+        m.assert_called_once_with('HGLG11')
+
+        colunas = pd.MultiIndex.from_product([['Close'], ['HGLG11', 'KNCR11']])
+        cotacoes = pd.DataFrame([[1.0, 2.0]], columns=colunas)
+        with mock.patch('finbr._yf.precos', return_value=cotacoes) as m:
+            r = self._run('HGLG11,KNCR11', 'precos', '-f', 'csv')
+        assert r.exit_code == 0, r.output
+        assert m.call_args.args[0] == ['HGLG11', 'KNCR11']
+
+    def test_verbo_sem_ticker_cita_o_grupo_certo(self):
+        assert 'finbr fii <TICKER>' in self._run('', 'proventos').output

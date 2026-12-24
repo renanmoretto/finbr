@@ -12,6 +12,7 @@ import requests
 import typer
 
 from .. import fii
+from . import _acao
 from ._acao import _parse_tickers, _resolve
 from ._grupo import grupo_com_verbo_padrao
 from ._output import Format, emit
@@ -160,3 +161,16 @@ def inquilinos(
     with _erro_de_uso():
         data = fii.inquilinos(ticker, ano_inicio, ano_fim)
     _emit_informe(data, 'inquilinos', ticker, fmt, output)
+
+
+@app.command(help='Rendimentos e amortizações por cota: data com, pagamento e valor.')
+def proventos(ctx: typer.Context, fmt: Format = _FMT, output: Optional[Path] = _OUTPUT) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    with _erro_de_uso():
+        data = fii.proventos(ticker)
+    if data.empty:
+        logger.warning('sem proventos no Fundamentus para %s', ticker)
+    emit(data, fmt=fmt, output=output, title=f'{ticker} — proventos')
+
+
+app.command(help='Preços históricos (Yahoo). Aceita vários tickers: HGLG11,KNCR11.')(_acao.precos)
