@@ -1,4 +1,4 @@
-"""Cache em disco para downloads repetidos (COTAHIST, séries SGS).
+"""Cache em disco para downloads repetidos (COTAHIST, séries SGS, arquivos da CVM, documentos de FIIs).
 
 Diretório: $FINBR_CACHE_DIR, senão $XDG_CACHE_HOME/finbr, senão ~/.cache/finbr.
 Desligar: FINBR_NO_CACHE=1.
