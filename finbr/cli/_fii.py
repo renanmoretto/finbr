@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Optional
 
 import pandas as pd
-import requests
 import typer
 
 from .. import fii
 from . import _acao
 from ._acao import _parse_tickers, _resolve
 from ._dates import parse_date
+from ._erros import erro_de_uso
 from ._grupo import grupo_com_verbo_padrao
 from ._output import Format, emit
 
@@ -30,16 +29,6 @@ _ANO_FIM = typer.Option(None, '--ano-fim', help='Default: ano corrente.')
 _DESDE = typer.Option(None, '--ano-inicio', help='Traz o histórico. Default: só a última data.')
 _ATE = typer.Option(None, '--ano-fim', help='Traz o histórico. Default: só a última data.')
 _COMPLETO = typer.Option(False, '--completo', help='Inclui as linhas zeradas do formulário.')
-
-
-@contextmanager
-def _erro_de_uso() -> Iterator[None]:
-    try:
-        yield
-    except requests.RequestException:
-        raise
-    except ValueError as e:
-        raise typer.BadParameter(str(e)) from e
 
 
 def _emit_informe(
@@ -69,7 +58,7 @@ def _root(
 
 def _info(ctx: typer.Context, fmt: Format, output: Optional[Path]) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.info(ticker)
     emit(data, fmt=fmt, output=output, title=f'{ticker} — info')
 
@@ -88,7 +77,7 @@ def indicadores(
     output: Optional[Path] = _OUTPUT,
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.indicadores(ticker, ano_inicio, ano_fim)
     _emit_informe(data, 'indicadores', ticker, fmt, output)
 
@@ -103,7 +92,7 @@ def balanco(
     output: Optional[Path] = _OUTPUT,
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.balanco(ticker, ano_inicio, ano_fim, completo=completo)
     _emit_informe(data, 'balanço', ticker, fmt, output)
 
@@ -118,7 +107,7 @@ def resultados(
     output: Optional[Path] = _OUTPUT,
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.resultados(ticker, ano_inicio, ano_fim, completo=completo)
     _emit_informe(data, 'resultados', ticker, fmt, output)
 
@@ -132,7 +121,7 @@ def ativos(
     output: Optional[Path] = _OUTPUT,
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.ativos(ticker, ano_inicio, ano_fim)
     _emit_informe(data, 'ativos', ticker, fmt, output)
 
@@ -146,7 +135,7 @@ def imoveis(
     output: Optional[Path] = _OUTPUT,
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.imoveis(ticker, ano_inicio, ano_fim)
     _emit_informe(data, 'imóveis', ticker, fmt, output)
 
@@ -160,7 +149,7 @@ def inquilinos(
     output: Optional[Path] = _OUTPUT,
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.inquilinos(ticker, ano_inicio, ano_fim)
     _emit_informe(data, 'inquilinos', ticker, fmt, output)
 
@@ -168,7 +157,7 @@ def inquilinos(
 @app.command(help='Rendimentos e amortizações por cota: data com, pagamento e valor.')
 def proventos(ctx: typer.Context, fmt: Format = _FMT, output: Optional[Path] = _OUTPUT) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.proventos(ticker)
     if data.empty:
         logger.warning('sem proventos no Fundamentus para %s', ticker)
@@ -197,7 +186,7 @@ def documentos(
 ) -> None:
     ticker, fmt, output = _resolve(ctx, fmt, output)
     inicio, fim = parse_date(since), parse_date(until)
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.documentos(ticker, inicio, fim, tipo)
     emit(data, fmt=fmt, output=output, title=f'{ticker} — documentos (FNET)')
 
@@ -237,7 +226,7 @@ def relatorio(
         raise typer.BadParameter(f'relatorio sai como texto ou json, não {fmt.value}')
     if output is not None and extensao not in ('.txt', '.md', '.json'):
         raise typer.BadParameter(f'use um arquivo .txt, .md ou .json, não {output.name}')
-    with _erro_de_uso():
+    with erro_de_uso():
         data = fii.relatorio(ticker, tipo, id_documento)
     if extensao == '.json' or (fmt == Format.json and output is None):
         texto = json.dumps(data, ensure_ascii=False, indent=2)
