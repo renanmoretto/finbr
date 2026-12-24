@@ -1,5 +1,6 @@
 import datetime
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -104,11 +105,12 @@ class TestFii(unittest.TestCase):
             r = self._run('HGLG11', 'relatorio', '-f', 'json')
             assert json.loads(r.output) == documento
 
-            with self.runner.isolated_filesystem():
-                assert self._run('HGLG11', 'relatorio', '-o', 'a.md').exit_code == 0
-                assert 'dois' in Path('a.md').read_text(encoding='utf-8')
-                assert self._run('HGLG11', 'relatorio', '-o', 'a.json').exit_code == 0
-                assert json.loads(Path('a.json').read_text(encoding='utf-8')) == documento
+            with tempfile.TemporaryDirectory() as pasta:
+                md, js = Path(pasta) / 'a.md', Path(pasta) / 'a.json'
+                assert self._run('HGLG11', 'relatorio', '-o', str(md)).exit_code == 0
+                assert 'dois' in md.read_text(encoding='utf-8')
+                assert self._run('HGLG11', 'relatorio', '-o', str(js)).exit_code == 0
+                assert json.loads(js.read_text(encoding='utf-8')) == documento
 
     def test_relatorio_recusa_tabela_antes_de_baixar(self):
         with mock.patch('finbr.fii.relatorio') as m:
