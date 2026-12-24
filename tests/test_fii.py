@@ -9,7 +9,7 @@ import requests
 from pypdf import PdfWriter
 
 from finbr import fii
-from finbr.fii import _b3, _contas, _cvm, _texto
+from finbr.fii import _b3, _contas, _cvm, _fnet, _texto
 
 CNPJ = '11.728.688/0001-47'
 OUTRO = '00.000.000/0001-00'
@@ -315,6 +315,88 @@ class TestProventos(unittest.TestCase):
                 df = fii.proventos('hglg11')
             assert df.columns.tolist() == fii.COLUNAS_PROVENTOS
             assert df['ticker'].tolist() == ['HGLG11'] * len(linhas)
+
+
+def _doc(id_documento, entrega, referencia, tipo='Relatório Gerencial', situacao='A', **campos):
+    return {
+        'id': id_documento,
+        'dataEntrega': entrega,
+        'dataReferencia': referencia,
+        'categoriaDocumento': 'Relatórios',
+        'tipoDocumento': tipo,
+        'especieDocumento': '',
+        'situacaoDocumento': situacao,
+        'versao': 1,
+    } | campos
+
+
+def _com_documentos(*docs):
+    return mock.patch('finbr.fii._fnet.listar', return_value=list(docs))
+
+
+class TestDocumentos(unittest.TestCase):
+    def test_colunas_e_datas(self):
+        doc = _doc(7, '15/12/2026 20:29', '11/2026', 'Informe Mensal Estruturado ', 'I')
+        with _com_b3(), _com_documentos(doc) as m:
+            out = fii.documentos('hglg11', datetime.date(2026, 1, 1), datetime.date(2026, 12, 31))
+        m.assert_called_once_with(CNPJ, datetime.date(2026, 1, 1), datetime.date(2026, 12, 31))
+        assert list(out.columns) == fii.COLUNAS_DOCUMENTOS
+        linha = out.iloc[0]
+        assert (linha['data'], linha['data_referencia']) == ('2026-12-15', '2026-11')
+        assert (linha['tipo'], linha['situacao']) == ('Informe Mensal Estruturado', 'inativo')
+        assert linha['link'].endswith('exibirDocumento?id=7')
+
+    def test_periodo_padrao_e_invertido(self):
+        with _com_b3(), _com_documentos() as m, self.assertLogs('finbr.fii', 'WARNING'):
+            out = fii.documentos('HGLG11', data_fim=datetime.date(2026, 6, 30))
+        assert out.empty and list(out.columns) == fii.COLUNAS_DOCUMENTOS
+        assert m.call_args.args[1] == datetime.date(2025, 6, 30)
+        with self.assertRaisesRegex(ValueError, 'depois da final'):
+            fii.documentos('HGLG11', datetime.date(2026, 2, 1), datetime.date(2026, 1, 1))
+
+    def test_filtro_de_tipo(self):
+        docs = (
+            _doc(1, '01/12/2026 10:00', '11/2026'),
+            _doc(2, '01/12/2026 10:00', '11/2026', 'Outros Relatórios'),
+            _doc(3, '01/12/2026 10:00', '01/12/2026', '', categoriaDocumento='Fato Relevante'),
+        )
+        with _com_b3(), _com_documentos(*docs):
+            assert list(fii.documentos('HGLG11', tipo='relatorio gerencial')['id']) == [1]
+            assert list(fii.documentos('HGLG11', tipo='RELATÓRIOS')['id']) == [1, 2]
+            assert list(fii.documentos('HGLG11', tipo='fato')['id']) == [3]
+            with self.assertLogs('finbr.fii', 'WARNING') as logs:
+                assert fii.documentos('HGLG11', tipo='xyz').empty
+            assert 'Fato Relevante, Outros Relatórios, Relatório Gerencial' in logs.output[0]
+            with self.assertRaisesRegex(ValueError, 'inválido'):
+                fii.documentos('HGLG11', tipo='--')
+
+
+class TestFnet(unittest.TestCase):
+    def test_listar_pagina_ate_o_fim(self):
+        paginas = [
+            {'recordsFiltered': 3, 'data': [{'id': 1}, {'id': 2}]},
+            {'recordsFiltered': 3, 'data': [{'id': 3}]},
+        ]
+        respostas = [mock.Mock(json=mock.Mock(return_value=p)) for p in paginas]
+        with mock.patch('finbr.fii._fnet.requests.get', side_effect=respostas) as m:
+            out = _fnet.listar(CNPJ, datetime.date(2026, 1, 2), datetime.date(2026, 3, 4))
+        assert [d['id'] for d in out] == [1, 2, 3]
+        parametros = [c.kwargs['params'] for c in m.call_args_list]
+        assert [p['s'] for p in parametros] == [0, 2]
+        assert parametros[0]['cnpjFundo'] == '11728688000147'
+        assert parametros[0]['dataInicial'] == '02/01/2026'
+        assert parametros[0]['dataFinal'] == '04/03/2026'
+
+    def test_baixar(self):
+        aviso = 'Esta informação não está disponível para visualização.'.encode()
+        with mock.patch('finbr.fii._fnet._cache.obter', side_effect=lambda c, t, buscar: buscar()):
+            with mock.patch('finbr.fii._fnet.requests.get') as m:
+                m.return_value.content = b'%PDF-1.7'
+                assert _fnet.baixar(5) == b'%PDF-1.7'
+                for conteudo in (aviso, b''):
+                    m.return_value.content = conteudo
+                    with self.assertRaisesRegex(ValueError, 'documento 5 não está disponível'):
+                        _fnet.baixar(5)
 
 
 class TestTexto(unittest.TestCase):

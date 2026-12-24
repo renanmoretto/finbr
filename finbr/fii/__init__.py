@@ -14,7 +14,8 @@ import pandas as pd
 import requests
 
 from .. import fundamentus
-from . import _b3, _cvm
+from ..cvm import _normaliza
+from . import _b3, _cvm, _fnet
 from ._contas import BALANCO, RESULTADOS
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,19 @@ COLUNAS_IMOVEIS = [
 ]
 COLUNAS_INQUILINOS = ['ticker', 'data', *_INQUILINOS.values(), *_INQUILINOS_NUMEROS.values()]
 COLUNAS_PROVENTOS = ['ticker', 'data_com', 'data_pagamento', 'tipo', 'valor']
+COLUNAS_DOCUMENTOS = [
+    'ticker',
+    'id',
+    'data',
+    'data_referencia',
+    'categoria',
+    'tipo',
+    'especie',
+    'situacao',
+    'versao',
+    'link',
+]
+_SITUACOES = {'A': 'ativo', 'I': 'inativo', 'C': 'cancelado'}
 COLUNAS_RESULTADOS = ['ticker', 'data', 'descricao', 'contabil', 'financeiro']
 
 
@@ -414,3 +428,86 @@ def proventos(ticker: str) -> pd.DataFrame:
     fundo(ticker)
     df = pd.DataFrame(fundamentus.proventos_fii(ticker), columns=COLUNAS_PROVENTOS[1:])
     return df.assign(ticker=ticker)[COLUNAS_PROVENTOS]
+
+
+def _data_iso(texto: str) -> str:
+    """'17/12/2026 18:49' -> '2026-12-17'; '11/2026' -> '2026-11'."""
+    return '-'.join(reversed(texto.split(' ')[0].split('/')))
+
+
+def _tabela_documentos(ticker: str, brutos: list[dict]) -> pd.DataFrame:
+    linhas = []
+    for bruto in brutos:
+        d = {k: v.strip() if isinstance(v, str) else v for k, v in bruto.items()}
+        linhas.append(
+            {
+                'ticker': ticker,
+                'id': d['id'],
+                'data': _data_iso(d['dataEntrega'] or ''),
+                'data_referencia': _data_iso(d['dataReferencia'] or ''),
+                'categoria': d['categoriaDocumento'] or '',
+                'tipo': d['tipoDocumento'] or '',
+                'especie': d['especieDocumento'] or '',
+                'situacao': _SITUACOES.get(d['situacaoDocumento'], d['situacaoDocumento'] or ''),
+                'versao': d['versao'],
+                'link': _fnet.link(d['id']),
+            }
+        )
+    return pd.DataFrame(linhas, columns=COLUNAS_DOCUMENTOS)
+
+
+def _filtra_tipo(df: pd.DataFrame, tipo: str) -> pd.DataFrame:
+    """Nome exato de categoria, tipo ou espécie; se não houver nenhum, trecho do nome."""
+    alvo = _normaliza(tipo)
+    if not alvo:
+        raise ValueError(f'tipo de documento inválido: {tipo!r}')
+    nomes = df[['categoria', 'tipo', 'especie']].apply(lambda coluna: coluna.map(_normaliza))
+    exato = (nomes == alvo).any(axis=1)
+    if exato.any():
+        return df[exato]
+    return df[nomes.apply(lambda coluna: coluna.str.contains(alvo, regex=False)).any(axis=1)]
+
+
+def _tipos(df: pd.DataFrame) -> str:
+    return ', '.join(sorted(set(df['tipo'].where(df['tipo'] != '', df['categoria']))))
+
+
+def documentos(
+    ticker: str,
+    data_inicio: datetime.date | None = None,
+    data_fim: datetime.date | None = None,
+    tipo: str | None = None,
+) -> pd.DataFrame:
+    """Documentos do fundo no FNET (relatórios, fatos relevantes, assembleias, informes...).
+
+    `tipo` filtra por categoria, tipo ou espécie, sem diferenciar acentos e maiúsculas:
+    'relatório gerencial', 'fato relevante', 'demonstrações financeiras'. O período é o da data
+    de entrega; default: últimos 12 meses. `situacao` é 'inativo' quando uma versão mais nova
+    substituiu o documento.
+    Mais recentes primeiro.
+    Colunas: ticker, id, data, data_referencia, categoria, tipo, especie, situacao, versao, link.
+    """
+    ticker = ticker.strip().upper()
+    data_fim = data_fim or datetime.date.today()
+    data_inicio = data_inicio or data_fim - datetime.timedelta(days=365)
+    if data_inicio > data_fim:
+        raise ValueError(f'data inicial {data_inicio} depois da final {data_fim}')
+
+    cnpj = fundo(ticker)['cnpj']
+    df = _tabela_documentos(ticker, _fnet.listar(cnpj, data_inicio, data_fim))
+    if df.empty:
+        logger.warning('fnet: %s sem documentos entre %s e %s', ticker, data_inicio, data_fim)
+    elif tipo is not None:
+        filtrado = _filtra_tipo(df, tipo)
+        if filtrado.empty:
+            logger.warning(
+                'fnet: %s sem %r entre %s e %s. Tipos no período: %s',
+                ticker,
+                tipo,
+                data_inicio,
+                data_fim,
+                _tipos(df),
+            )
+        df = filtrado
+    logger.debug('fnet: %s documentos -> %d linhas', ticker, len(df))
+    return df.reset_index(drop=True)
