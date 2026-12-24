@@ -1,5 +1,7 @@
+import datetime
 import json
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import pandas as pd
@@ -74,3 +76,42 @@ class TestFii(unittest.TestCase):
 
     def test_verbo_sem_ticker_cita_o_grupo_certo(self):
         assert 'finbr fii <TICKER>' in self._run('', 'proventos').output
+
+    def test_documentos(self):
+        df = pd.DataFrame({'id': [1]})
+        with mock.patch('finbr.fii.documentos', return_value=df) as m:
+            r = self._run(
+                'HGLG11', 'documentos', '--tipo', 'ata', '--since', '2026-01-02', '-f', 'json'
+            )
+        assert r.exit_code == 0, r.output
+        m.assert_called_once_with('HGLG11', datetime.date(2026, 1, 2), None, 'ata')
+        assert json.loads(r.output) == [{'id': 1}]
+
+    def test_relatorio(self):
+        campos = ('ticker', 'categoria', 'especie', 'data_referencia', 'data', 'link')
+        documento = {c: c for c in campos} | {
+            'tipo': '',
+            'id': 7,
+            'paginas': ['um', 'dois'],
+        }
+        with mock.patch('finbr.fii.relatorio', return_value=documento) as m:
+            r = self._run('HGLG11', 'relatorio', '--id', '7')
+            assert r.exit_code == 0, r.output
+            m.assert_called_once_with('HGLG11', None, 7)
+            assert 'id: 7' in r.output and 'tipo:' not in r.output
+            assert '--- página 2 de 2 ---\ndois' in r.output
+
+            r = self._run('HGLG11', 'relatorio', '-f', 'json')
+            assert json.loads(r.output) == documento
+
+            with self.runner.isolated_filesystem():
+                assert self._run('HGLG11', 'relatorio', '-o', 'a.md').exit_code == 0
+                assert 'dois' in Path('a.md').read_text(encoding='utf-8')
+                assert self._run('HGLG11', 'relatorio', '-o', 'a.json').exit_code == 0
+                assert json.loads(Path('a.json').read_text(encoding='utf-8')) == documento
+
+    def test_relatorio_recusa_tabela_antes_de_baixar(self):
+        with mock.patch('finbr.fii.relatorio') as m:
+            assert self._run('HGLG11', 'relatorio', '-f', 'csv').exit_code == 2
+            assert self._run('HGLG11', 'relatorio', '-o', 'a.pdf').exit_code == 2
+        m.assert_not_called()
