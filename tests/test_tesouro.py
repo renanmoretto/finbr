@@ -1,11 +1,16 @@
 import datetime
+import io
+import os
+import tempfile
+import time
 import unittest
+import zipfile
 from unittest import mock
 
 import requests
 
 from finbr import tesouro
-from finbr.tesouro import _comum, _direto
+from finbr.tesouro import _comum, _direto, _negociacoes
 
 CABECALHO = (
     'Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;'
@@ -131,6 +136,123 @@ class TestTesouroDireto(SemCache):
         self.baixar.return_value = b'<html>manutencao</html>'
         with self.assertRaises(requests.RequestException):
             _direto._baixar_precos()
+
+
+COLUNAS_BCB = (
+    'DATA MOV;SIGLA;CODIGO;CODIGO ISIN;EMISSAO;VENCIMENTO;NUM DE OPER;QUANT NEGOCIADA;'
+    'VALOR NEGOCIADO;PU MIN;PU MED;PU MAX;PU LASTRO;VALOR PAR;TAXA MIN;TAXA MED;TAXA MAX'
+)
+NOVO = f'{COLUNAS_BCB};NUM OPER COM CORRETAGEM;QUANT NEG COM CORRETAGEM'
+PU = '990,000000;1000,500000;1010,000000;1000,000000'
+DEZEMBRO = [
+    NOVO,
+    f'22/12/2026;LTN;100000;BRLTN;07/07/2023;01/07/2027;9;100;;{PU};1000,00;12,9;13,5;13,9;1;50',
+    f'23/12/2026;LTN;100000;BRLTN;07/07/2023;01/07/2027;44;200;;{PU};1000,00;12,9;13,5708;13,9;0;0',
+    f'23/12/2026;NTN-B;760199;BRB1;07/07/2020;15/05/2035;8;10;;{PU};4700,00;;;;0;0',
+    f'23/12/2026;NTN-B;760198;BRB2;07/07/2020;15/05/2035;3;10;;{PU};4700,00;;;;0;0',
+    f'23/12/2026;NTN-B;760197;BRB3;07/07/2020;15/05/2035;1;10;;{PU};;;;;0;0',
+]
+JANEIRO_2005 = [
+    COLUNAS_BCB,
+    f'03/01/2005;NTNB;760199;BRB0;15/07/2000;15/08/2006;2;28;60558,46;{PU};1600,00;;;',
+]
+
+
+def _zip(linhas):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as z:
+        z.writestr('NegT.CSV', '\n'.join(linhas).encode('latin1'))
+    return buffer.getvalue()
+
+
+class TestNegociacoes(SemCache):
+    def setUp(self):
+        super().setUp()
+        self.arquivos = {'202612': _zip(DEZEMBRO), '200501': _zip(JANEIRO_2005)}
+        baixar = mock.patch('finbr.tesouro._negociacoes.baixar', side_effect=self._baixar)
+        self.baixar = baixar.start()
+        self.addCleanup(baixar.stop)
+
+    def _baixar(self, url):
+        mes = url[-10:-4]
+        if mes not in self.arquivos:
+            raise requests.HTTPError(response=mock.Mock(status_code=404))
+        return self.arquivos[mes]
+
+    def test_ultimo_dia_publicado(self):
+        df = tesouro.negociacoes(data_fim=datetime.date(2026, 12, 27))
+        assert set(df['data']) == {'2026-12-23'} and len(df) == 4
+        ltn = df.iloc[0]
+        assert ltn['titulo'] == 'LTN' and ltn['codigo'] == '100000'
+        assert ltn['volume'] == 200100.0
+        assert ltn['taxa_med'] == 0.135708
+        assert df['parte'].tolist() == ['inteiro', 'cupom', 'principal', 'inteiro']
+
+    def test_ultimo_dia_no_arquivo_do_mes_anterior(self):
+        df = tesouro.negociacoes('LTN', data_fim=datetime.date(2027, 1, 2))
+        assert df['data'].tolist() == ['2026-12-23']
+
+    def test_periodo_e_filtros(self):
+        inicio, fim = datetime.date(2026, 12, 1), datetime.date(2026, 12, 31)
+        assert tesouro.negociacoes('ltn', None, inicio, fim)['data'].nunique() == 2
+        assert len(tesouro.negociacoes('NTN-B', 2035, inicio, fim)) == 3
+        principal = tesouro.negociacoes('NTN-B Principal', None, inicio, fim)
+        assert principal['isin'].tolist() == ['BRB2']
+        with self.assertLogs('finbr.tesouro._negociacoes', 'WARNING'):
+            assert tesouro.negociacoes('NTN-C', 2031, inicio, fim).empty
+        with self.assertRaisesRegex(ValueError, 'Siglas: .*NTN-B'):
+            tesouro.negociacoes('ipca', None, inicio, fim)
+        with self.assertRaisesRegex(ValueError, 'depois da final'):
+            tesouro.negociacoes(data_inicio=fim, data_fim=inicio)
+
+    def test_formato_antigo(self):
+        dia = datetime.date(2005, 1, 3)
+        df = tesouro.negociacoes('NTN-B', data_inicio=dia, data_fim=dia)
+        assert df['titulo'].tolist() == ['NTN-B']
+        assert df['volume'].tolist() == [60558.46]
+        assert df['operacoes_corretagem'].isna().all()
+
+    def test_periodo_sem_arquivo(self):
+        with self.assertRaisesRegex(ValueError, 'sem negociações'):
+            tesouro.negociacoes(
+                data_inicio=datetime.date(1999, 1, 1), data_fim=datetime.date(1999, 2, 1)
+            )
+        with self.assertRaisesRegex(ValueError, 'sem negociações'):
+            tesouro.negociacoes(data_fim=datetime.date(2010, 1, 1))
+
+    def test_erro_do_servidor_nao_vira_mes_vazio(self):
+        erro = requests.HTTPError(response=mock.Mock(status_code=503))
+        self.baixar.side_effect = erro
+        with self.assertRaises(requests.HTTPError):
+            tesouro.negociacoes()
+
+    def test_meses_atravessam_o_ano(self):
+        meses = _negociacoes._meses(datetime.date(2025, 11, 30), datetime.date(2026, 2, 1))
+        assert meses == [(2025, 11), (2025, 12), (2026, 1), (2026, 2)]
+
+
+class TestCacheDeNegociacoes(unittest.TestCase):
+    def test_mes_baixado_antes_de_fechar_e_baixado_de_novo(self):
+        with (
+            tempfile.TemporaryDirectory() as pasta,
+            mock.patch.dict(os.environ, {'FINBR_CACHE_DIR': pasta, 'FINBR_NO_CACHE': ''}),
+            mock.patch(
+                'finbr.tesouro._negociacoes.baixar', return_value=_zip(JANEIRO_2005)
+            ) as baixar,
+        ):
+            _negociacoes._mes(2005, 1)
+            _negociacoes._mes(2005, 1)
+            assert baixar.call_count == 1
+
+            aberto = datetime.datetime(2005, 1, 20).timestamp()
+            os.utime(os.path.join(pasta, 'tesouro', 'NegT200501.ZIP'), (aberto, aberto))
+            _negociacoes._mes(2005, 1)
+            assert baixar.call_count == 2
+
+    def test_mes_corrente_expira_em_horas(self):
+        hoje = datetime.date.today()
+        assert _negociacoes._ttl(hoje.year, hoje.month) == 3 * 3600
+        assert _negociacoes._ttl(2005, 12) > time.time() - datetime.datetime(2006, 2, 1).timestamp()
 
 
 if __name__ == '__main__':
