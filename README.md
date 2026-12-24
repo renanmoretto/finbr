@@ -74,6 +74,7 @@ Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro e
 | IPCA acumulado em 12 meses | `finbr macro acumulado ipca -f json` |
 | Ações com P/L < 10 e dividend yield > 6% | `finbr screener -w "p_l > 0 and p_l < 10 and dy > 6" --sort dy --desc -f json` |
 | DRE anual da PETR4 (CVM) | `finbr acao PETR4 resultados -f json` |
+| Número de ações da SIMH3 por trimestre (CVM) | `finbr acao SIMH3 capital -f json` |
 | Fechamento de PETR4, VALE3 e ITUB4 no último ano | `finbr acao PETR4,VALE3,ITUB4 precos --since -1y -f csv` |
 | Notícias da PETR4 na última semana | `finbr b3 noticias --since -7d --ticker PETR4 -f json` |
 | Quantos dias úteis até o vencimento do DI1F27? | `finbr di1 DI1F27 dias` |
@@ -83,7 +84,7 @@ Para usar, mande o link deste repositório para o seu agente e peça para ele us
 ## Visão geral dos comandos
 
 ```
-finbr acao <ticker> [verbo]   — info, dividendos, resultados, balanco, fluxo, precos, ...
+finbr acao <ticker> [verbo]   — info, dividendos, resultados, balanco, fluxo, capital, precos, ...
 finbr indice <nome> [verbo]   — precos, composicao
 finbr macro <verbo>           — cdi, selic, ipca, acumulado, corrigir, serie, buscar, info
 finbr di1 <ticker> <verbo>    — vencimento, dias, taxa, pu, dv01
@@ -160,6 +161,7 @@ finbr acao PETR4 resultados --periodo trimestral --ano-inicio 2024
 finbr acao PETR4 balanco                 # balanço patrimonial (CVM)
 finbr acao PETR4 fluxo --individual      # fluxo de caixa da controladora (CVM)
 finbr acao PETR4 resultados --completo   # inclui contas abertas pela empresa
+finbr acao SIMH3 capital                 # número de ações e tesouraria por trimestre (CVM)
 finbr acao PETR4 precos --since -1y      # preços do último ano (Yahoo)
 finbr acao PETR4,VALE3,ITUB4 precos      # fechamento de vários tickers, um por coluna
 finbr acao PETR4,VALE3 precos --campo volume
@@ -168,6 +170,8 @@ finbr acao PETR4,VALE3 precos --campo volume
 Vários tickers vão separados por vírgula (o token seguinte é o verbo) e só valem para `precos`.
 
 `resultados`, `balanco` e `fluxo` vêm dos dados abertos da CVM (DFP anual e ITR trimestral), exatamente como a empresa entregou: valores em reais, formato longo (`ticker, data, conta, descricao, valor`), com o plano de contas padronizado da CVM (`3.01` receita, `3.11` lucro, `1` ativo total, `6.01` caixa operacional...). Consolidado por padrão, com fallback para o individual. No trimestral, os valores de DRE e fluxo são do próprio trimestre (o 4º é o ano menos os 9 meses). O primeiro uso baixa os arquivos da CVM (~13 MB por ano no anual, ~30 MB no trimestral); depois fica em cache.
+
+`capital` mostra as ações do capital integralizado (ON, PN e total) e as em tesouraria a cada trimestre, também da CVM. Cerca de um quarto das empresas informa em milhares sem indicar isso no arquivo; o `finbr` detecta a escala comparando com o formulário de referência (FRE) e devolve sempre em unidades (nesses casos, com precisão de mil ações). Algumas empresas informam o total já sem as ações em tesouraria. O primeiro uso baixa ~50 MB por ano pedido.
 
 ### Índices
 
@@ -268,6 +272,7 @@ finbr.correcao.corrigir(1000, 'ipca', '2020-01-01')
 indices.preco_historico('IBOV', ano_inicio=2020)
 fundamentus.detalhes('PETR4')
 cvm.demonstracao('PETR4', 'resultados', periodo='trimestral')
+cvm.capital('SIMH3')                     # número de ações por trimestre
 di1.taxa('DI1F26', preco_unitario=95000)
 dias_uteis.proximo()
 ```
