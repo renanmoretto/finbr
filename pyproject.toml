@@ -1,7 +1,7 @@
 [project]
 name = "finbr"
 version = "0.5.0"
-description = "CLI e biblioteca Python para dados do mercado financeiro brasileiro: ações B3, demonstrações financeiras (CVM), Ibovespa, CDI, SELIC, IPCA, DI1, COTAHIST. Saída JSON/CSV para humanos e agentes de IA."
+description = "CLI e biblioteca Python para dados do mercado financeiro brasileiro: ações B3, fundos imobiliários (FIIs), demonstrações financeiras (CVM), Ibovespa, CDI, SELIC, IPCA, DI1, COTAHIST. Saída JSON/CSV para humanos e agentes de IA."
 authors = [
     {name = "Renan Moretto", email = "renan_moretto@outlook.com"}
 ]
@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 keywords = [
     "cli", "finance", "brasil", "b3", "bovespa", "ibov",
     "cdi", "selic", "ipca", "bcb", "sgs", "di1", "cotahist",
-    "fundamentus", "cvm", "mercado-financeiro",
+    "fundamentus", "cvm", "fii", "fundos-imobiliarios", "mercado-financeiro",
     "brazil", "brazilian-stocks", "ibovespa", "stock-market", "market-data",
     "financial-data", "ai-agents", "llm", "claude-code",
 ]
