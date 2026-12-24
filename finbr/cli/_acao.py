@@ -265,6 +265,35 @@ def capital(
     emit(data, fmt=fmt, output=output, title=f'{ticker} — número de ações (CVM)')
 
 
+@app.command(
+    help='Documentos entregues à CVM (fatos relevantes, releases, comunicados...) com link do PDF. '
+    'A CVM atualiza a lista uma vez por semana.'
+)
+def documentos(
+    ctx: typer.Context,
+    tipo: Optional[str] = typer.Option(
+        None,
+        '--tipo',
+        help="Categoria ou tipo: 'fato relevante', release, 'comunicado ao mercado', assembleia...",
+    ),
+    since: Optional[str] = typer.Option(
+        None, '--since', help='Data de entrega inicial (default: 12 meses antes da final).'
+    ),
+    until: Optional[str] = typer.Option(
+        None, '--until', help='Data de entrega final (default: hoje).'
+    ),
+    fmt: Format = typer.Option(Format.auto, '--format', '-f'),
+    output: Optional[Path] = typer.Option(None, '--output', '-o'),
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    inicio, fim = parse_date(since), parse_date(until)
+    try:
+        data = cvm.documentos(ticker, inicio, fim, tipo)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    emit(data, fmt=fmt, output=output, title=f'{ticker} — documentos (CVM)')
+
+
 @app.command(help='Histórico de preços (Yahoo Finance). Aceita vários tickers: PETR4,VALE3.')
 def precos(
     ctx: typer.Context,

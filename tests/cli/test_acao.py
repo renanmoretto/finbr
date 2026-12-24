@@ -1,3 +1,4 @@
+import datetime
 import json
 import unittest
 from unittest import mock
@@ -165,3 +166,36 @@ class TestAcaoCli(unittest.TestCase):
             r = self.runner.invoke(app, ['acao', 'VALE3', 'capital', '--ano-fim', '2005'])
         assert r.exit_code == 2
         assert 'sem número de ações' in r.output
+
+    def test_documentos_cvm(self):
+        linha = [
+            'VALE3',
+            '2026-12-01',
+            '2026-12-01',
+            'Fato Relevante',
+            '',
+            '',
+            'X',
+            '1',
+            'http://x',
+        ]
+        df = pd.DataFrame([linha], columns=cvm.COLUNAS_DOCUMENTOS)
+        args = ['--tipo', 'fato relevante', '--since', '2026-11-01', '--until', '2026-12-15']
+        with mock.patch('finbr.cvm.documentos', return_value=df) as m:
+            r = self.runner.invoke(app, ['acao', 'vale3', 'documentos', *args, '-f', 'json'])
+        assert r.exit_code == 0, r.output
+        m.assert_called_once_with(
+            'VALE3', datetime.date(2026, 11, 1), datetime.date(2026, 12, 15), 'fato relevante'
+        )
+        assert json.loads(r.output)[0]['link'] == 'http://x'
+
+    def test_documentos_vazio_e_erro(self):
+        vazio = pd.DataFrame(columns=cvm.COLUNAS_DOCUMENTOS)
+        with mock.patch('finbr.cvm.documentos', return_value=vazio):
+            r = self.runner.invoke(app, ['acao', 'VALE3', 'documentos', '-f', 'json'])
+        assert r.exit_code == 0
+        assert json.loads(r.output) == []
+        with mock.patch('finbr.cvm.documentos', side_effect=ValueError('tipo de documento')):
+            r = self.runner.invoke(app, ['acao', 'VALE3', 'documentos', '--tipo', 'xyz'])
+        assert r.exit_code == 2
+        assert 'tipo de documento' in r.output
