@@ -1,0 +1,55 @@
+import unittest
+
+from finbr.b3 import cotahist
+
+
+def _linha(**campos: str) -> str:
+    valores = {
+        'TIPO_DE_REGISTRO': '01',
+        'DATA_DO_PREGAO': '20261022',
+        'CODIGO_BDI': '02',
+        'CODIGO_DE_NEGOCIACAO': 'PETR4',
+        'TIPO_DE_MERCADO': '010',
+        'DATA_DE_VENCIMENTO': '99991231',
+        'CODIGO_ISIN': 'BRPETRACNPR6',
+        **campos,
+    }
+    textos = {
+        'CODIGO_DE_NEGOCIACAO',
+        'NOME_DA_EMPRESA',
+        'ESPECIFICACAO_DO_PAPEL',
+        'MOEDA_DE_REFERENCIA',
+    }
+    return ''.join(
+        valores.get(campo, '').ljust(tamanho)
+        if campo in textos
+        else valores.get(campo, '').rjust(tamanho, '0')
+        for campo, tamanho in cotahist.FIELD_SIZES.items()
+    )
+
+
+def _arquivo(*linhas: bytes | str) -> bytes:
+    corpo = [linha.encode('latin1') if isinstance(linha, str) else linha for linha in linhas]
+    return b'\r\n'.join([b'00COTAHIST.2026'.ljust(245), *corpo, b'99COTAHIST.2026'.ljust(245), b''])
+
+
+class TestCotahist(unittest.TestCase):
+    def test_linha_com_acento_em_utf8_nao_desloca_colunas(self):
+        campos = {
+            'CODIGO_DE_NEGOCIACAO': 'FR0T5L',
+            'NOME_DA_EMPRESA': 'FROTA OCEÂNI',
+            'ESPECIFICACAO_DO_PAPEL': 'PNA*',
+            'QUANTIDADE_NEGOCIADA': '693031',
+        }
+        ruim = _linha(**campos).encode('utf-8')
+        assert len(ruim) == 246
+        with self.assertLogs('finbr.b3.cotahist', 'WARNING'):
+            df = cotahist.read_bytes(_arquivo(_linha(), ruim))
+        assert df['NOME_DA_EMPRESA'][1] == 'FROTA OCEÂNI'
+        assert df['QUANTIDADE_NEGOCIADA'][1] == 693031
+        assert df['DATA_DE_VENCIMENTO'][1].year == 9999
+
+    def test_acento_em_latin1_continua_igual(self):
+        with self.assertNoLogs('finbr.b3.cotahist', 'WARNING'):
+            df = cotahist.read_bytes(_arquivo(_linha(NOME_DA_EMPRESA='OCEÂNIA')))
+        assert df['NOME_DA_EMPRESA'].tolist() == ['OCEÂNIA']

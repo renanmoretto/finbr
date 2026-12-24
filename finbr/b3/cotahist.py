@@ -1,4 +1,6 @@
 import io
+import re
+import logging
 import zipfile
 import datetime
 from pathlib import Path
@@ -8,6 +10,8 @@ import pandas as pd
 import polars as pl
 
 from .. import _cache
+
+logger = logging.getLogger(__name__)
 
 
 # metadata
@@ -41,6 +45,9 @@ FIELD_SIZES = {
     'CODIGO_ISIN': 12,
     'NUMERO_DE_DISTRIBUICAO': 3,
 }
+
+_TAMANHO_DA_LINHA = sum(FIELD_SIZES.values())
+_UTF8_EM_LATIN1 = re.compile('[\xc2\xc3][\x80-\xbf]')
 
 DATE_COLUMNS = (
     'DATA_DO_PREGAO',
@@ -202,6 +209,20 @@ def _requests_get_txt_anual(ano: int, ssl_error: bool = False) -> bytes:
         return _get_txt_from_zip(thezip)
 
 
+def _repara_acentos(linha: str) -> str:
+    return _UTF8_EM_LATIN1.sub(lambda m: m[0].encode('latin1').decode('utf-8'), linha)
+
+
+def _repara_linhas_longas(df_raw: pl.DataFrame) -> pl.DataFrame:
+    linhas = df_raw['full_str']
+    longas = linhas.filter(linhas.str.len_chars() > _TAMANHO_DA_LINHA).to_list()
+    if not longas:
+        return df_raw
+    logger.warning('cotahist: %d linha(s) da B3 com acento mal codificado, reparando', len(longas))
+    reparadas = {linha: _repara_acentos(linha) for linha in longas}
+    return df_raw.with_columns(pl.col('full_str').replace(reparadas))
+
+
 def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
     df_raw = pl.read_csv(
         dados,
@@ -210,6 +231,7 @@ def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
         encoding='latin1',
         truncate_ragged_lines=True,
     )
+    df_raw = _repara_linhas_longas(df_raw)
 
     slices = {}
     start = 0
