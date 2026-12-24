@@ -1,5 +1,8 @@
+import datetime
 import unittest
 from unittest import mock
+
+import pandas as pd
 
 from finbr import bdr
 from finbr.bdr import _b3
@@ -64,3 +67,66 @@ class TestCadastro(unittest.TestCase):
             for ruim in ('AAPL', 'AAPL34F', '../x', ''):
                 with self.assertRaisesRegex(ValueError, 'inválido'):
                     bdr.cadastro(ruim)
+
+
+def _pregao(dia, volume=0.0, negocios=0, compra=0.0, venda=0.0, fechamento=1.0):
+    return {
+        'DATA_DO_PREGAO': pd.Timestamp(2026, 12, dia),
+        'VOLUME_TOTAL_NEGOCIADO': volume,
+        'NUMERO_DE_NEGOCIOS': negocios,
+        'PRECO_MELHOR_OFERTA_DE_COMPRA': compra,
+        'PRECO_MELHOR_OFERTA_DE_VENDAS': venda,
+        'PRECO_ULTIMO_NEGOCIO': fechamento,
+    }
+
+
+class TestLiquidez(unittest.TestCase):
+    datas = [datetime.date(2026, 12, d) for d in (17, 18, 21, 22)]
+
+    def _liquidez(self, linhas):
+        df = pd.DataFrame(linhas, columns=list(_pregao(1)))
+        with mock.patch('finbr.b3.cotahist.get_ultimos', return_value=(df, self.datas)):
+            return bdr.liquidez('aapl34')
+
+    def test_medias_contam_pregoes_sem_negocio(self):
+        out = self._liquidez(
+            [
+                _pregao(17, volume=300.0, negocios=3, compra=99.0, venda=101.0),
+                _pregao(21, volume=100.0, negocios=1, compra=98.0, venda=102.0, fechamento=99.5),
+            ]
+        )
+        assert out == {
+            'data': '2026-12-21',
+            'fechamento': 99.5,
+            'pregoes': 4,
+            'pregoes_com_negocio': 2,
+            'volume_medio': 100.0,
+            'negocios_medio': 1.0,
+            'spread_fechamento_mediano': 0.03,
+            'spread_fechamento_maximo': 0.04,
+        }
+
+    def test_spread_ignora_pregao_sem_as_duas_ofertas(self):
+        out = self._liquidez(
+            [
+                _pregao(17, compra=99.0, venda=101.0),
+                _pregao(18, compra=99.0),
+                _pregao(21, venda=5.0),
+            ]
+        )
+        assert out['spread_fechamento_mediano'] == out['spread_fechamento_maximo'] == 0.02
+        assert self._liquidez([_pregao(18, compra=99.0)])['spread_fechamento_mediano'] is None
+
+    def test_sem_negocios_avisa(self):
+        with self.assertLogs('finbr.bdr', 'WARNING'):
+            out = self._liquidez([])
+        assert out['pregoes_com_negocio'] == 0 and out['volume_medio'] == 0
+        assert out['data'] is None and out['fechamento'] is None
+
+    def test_info_junta_cadastro_e_liquidez(self):
+        with (
+            mock.patch('finbr.bdr.cadastro', return_value={'ticker': 'AAPL34'}),
+            mock.patch('finbr.bdr.liquidez', return_value={'pregoes': 21}) as m,
+        ):
+            assert bdr.info('aapl34') == {'ticker': 'AAPL34', 'pregoes': 21}
+        m.assert_called_once_with('AAPL34')
