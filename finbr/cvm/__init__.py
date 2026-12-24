@@ -1,7 +1,7 @@
-"""Demonstrações financeiras de companhias abertas a partir dos dados abertos da CVM.
+"""Demonstrações, capital e documentos de companhias abertas a partir dos dados abertos da CVM.
 
 Fonte: https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ (DFP anual, ITR trimestral, FCA cadastro, FRE formulário de
-referência).
+referência, IPE documentos periódicos e eventuais).
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ import datetime
 import io
 import logging
 import math
+import re
+import unicodedata
 import zipfile
 from typing import Literal
 
@@ -44,6 +46,18 @@ _QUANTIDADES = {
     'QT_ACAO_TOTAL_TESOURO': 'tesouro_total',
 }
 COLUNAS_CAPITAL = ['ticker', 'data', *_QUANTIDADES.values()]
+
+_CAMPOS_IPE = {
+    'Data_Entrega': 'data',
+    'Data_Referencia': 'data_referencia',
+    'Categoria': 'categoria',
+    'Tipo': 'tipo',
+    'Especie': 'especie',
+    'Assunto': 'assunto',
+    'Versao': 'versao',
+    'Link_Download': 'link',
+}
+COLUNAS_DOCUMENTOS = ['ticker', *_CAMPOS_IPE.values()]
 
 
 def _ttl(ano: int) -> float:
@@ -330,4 +344,86 @@ def capital(ticker: str, ano_inicio: int | None = None, ano_fim: int | None = No
     out.insert(0, 'ticker', ticker)
     out = out[COLUNAS_CAPITAL].reset_index(drop=True)
     logger.debug('cvm: %s capital -> %d linhas', ticker, len(out))
+    return out
+
+
+def _normaliza(texto: str) -> str:
+    sem_acento = unicodedata.normalize('NFKD', texto).encode('ascii', 'ignore').decode()
+    return re.sub(r'[^a-z0-9]+', ' ', sem_acento.lower()).strip()
+
+
+def _filtra_tipo(df: pd.DataFrame, tipo: str) -> pd.DataFrame:
+    """Nome exato de categoria, tipo ou espécie; se não houver nenhum, trecho do nome."""
+    alvo = _normaliza(tipo)
+    campos = ['Categoria', 'Tipo', 'Especie']
+    nomes = {v: _normaliza(v) for c in campos for v in df[c].dropna().unique()}
+    aceitos = {v for v, n in nomes.items() if n == alvo}
+    if not aceitos and alvo:
+        aceitos = {v for v, n in nomes.items() if alvo in n}
+    if not aceitos:
+        categorias = ', '.join(sorted(df['Categoria'].dropna().unique()))
+        raise ValueError(f'tipo de documento {tipo!r} não encontrado. Categorias: {categorias}')
+    logger.debug('cvm: tipo %r -> %s', tipo, sorted(aceitos))
+    return df[df[campos].isin(aceitos).any(axis=1)]
+
+
+def documentos(
+    ticker: str,
+    data_inicio: datetime.date | None = None,
+    data_fim: datetime.date | None = None,
+    tipo: str | None = None,
+) -> pd.DataFrame:
+    """Documentos entregues à CVM (fatos relevantes, releases, comunicados, atas...) com link do PDF.
+
+    `tipo` filtra por categoria, tipo ou espécie, sem diferenciar acentos e maiúsculas: 'fato
+    relevante', 'release', 'comunicado ao mercado', 'ata'. O período é o da data de entrega;
+    default: últimos 12 meses. A CVM atualiza o arquivo uma vez por semana, então os documentos
+    dos últimos dias podem faltar. Reapresentações aparecem como linhas próprias, com `versao`
+    maior. Mais recentes primeiro.
+    Colunas: ticker, data, data_referencia, categoria, tipo, especie, assunto, versao, link.
+    """
+    ticker = ticker.strip().upper()
+    data_fim = data_fim or datetime.date.today()
+    data_inicio = data_inicio or data_fim - datetime.timedelta(days=365)
+    if data_inicio > data_fim:
+        raise ValueError(f'data inicial {data_inicio} depois da final {data_fim}')
+
+    emp = empresa(ticker)
+    logger.debug('cvm: %s documentos %s a %s (%s)', ticker, data_inicio, data_fim, emp['nome'])
+
+    frames = []
+    for ano in range(data_inicio.year, data_fim.year + 1):
+        z = _zip('IPE', ano)
+        if z is not None:
+            frames.append(_ler_csv(z, f'ipe_cia_aberta_{ano}.csv'))
+    if not frames:
+        logger.warning('cvm: sem arquivo de documentos entre %s e %s', data_inicio, data_fim)
+        return pd.DataFrame(columns=COLUNAS_DOCUMENTOS)
+
+    df = pd.concat(frames, ignore_index=True)
+    ultima = df['Data_Entrega'].max()
+    logger.info('cvm: documentos disponíveis até %s (atualização semanal)', ultima)
+    if tipo is not None:
+        df = _filtra_tipo(df, tipo)
+
+    entrega = df['Data_Entrega']
+    df = df[
+        (df['CNPJ_Companhia'] == emp['cnpj'])
+        & (entrega >= data_inicio.isoformat())
+        & (entrega <= data_fim.isoformat())
+    ].drop_duplicates()
+    if df.empty:
+        logger.warning(
+            'cvm: %s sem documentos entre %s e %s; o arquivo da CVM vai até %s',
+            ticker,
+            data_inicio,
+            data_fim,
+            ultima,
+        )
+
+    out = df[list(_CAMPOS_IPE)].rename(columns=_CAMPOS_IPE).fillna('')
+    out = out.assign(assunto=out['assunto'].str.replace('||', '; ', regex=False), ticker=ticker)
+    out = out.sort_values('data', ascending=False, kind='stable')
+    out = out[COLUNAS_DOCUMENTOS].reset_index(drop=True)
+    logger.debug('cvm: %s documentos -> %d linhas', ticker, len(out))
     return out

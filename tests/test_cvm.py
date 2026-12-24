@@ -1,3 +1,4 @@
+import datetime
 import io
 import unittest
 import zipfile
@@ -228,3 +229,69 @@ class TestCapital(unittest.TestCase):
             df = cvm.capital('PETR4', 2024, 2024)
         assert df.empty
         assert df.columns.tolist() == cvm.COLUNAS_CAPITAL
+
+
+CAB_IPE = 'CNPJ_Companhia;Data_Referencia;Categoria;Tipo;Especie;Assunto;Data_Entrega;Versao;Link_Download'
+
+
+def _doc(entrega, categoria, tipo='', especie='', assunto='', versao='1', cnpj=CNPJ):
+    link = f'https://cvm/{entrega}/{versao}'
+    return f'{cnpj};{entrega};{categoria};{tipo};{especie};{assunto};{entrega};{versao};{link}'
+
+
+class TestDocumentos(unittest.TestCase):
+    ARQUIVOS = {
+        2023: [_doc('2023-12-20', 'Fato Relevante', assunto='Antigo')],
+        2024: [
+            _doc('2024-02-01', 'Dados Econômico-Financeiros', 'Press-release', assunto='4T23'),
+            _doc('2024-03-01', 'Assembleia', 'AGO', 'Ata', 'Contas||Dividendos'),
+            _doc('2024-03-05', 'Assembleia', 'AGO', 'Ata', 'Contas', versao='2'),
+            _doc('2024-03-05', 'Assembleia', 'AGO', 'Ata', 'Contas', versao='2'),
+            _doc('2024-04-01', 'Política de Divulgação de Ato ou Fato Relevante'),
+            _doc('2024-05-01', 'Fato Relevante', assunto='Novo'),
+            _doc('2024-05-02', 'Fato Relevante', cnpj='00.000.000/0001-00'),
+        ],
+    }
+
+    def _documentos(self, *args, **kwargs):
+        def zip_(doc, ano):
+            if doc == 'FCA':
+                return _fca(ano)
+            linhas = self.ARQUIVOS.get(ano)
+            return _zip_csv(f'ipe_cia_aberta_{ano}.csv', [CAB_IPE, *linhas]) if linhas else None
+
+        with mock.patch('finbr.cvm._zip', side_effect=zip_):
+            return cvm.documentos('petr4', *args, **kwargs)
+
+    def test_periodo_ordem_duplicados_e_campos(self):
+        df = self._documentos(datetime.date(2023, 12, 1), datetime.date(2024, 3, 31))
+        assert df.columns.tolist() == cvm.COLUNAS_DOCUMENTOS
+        assert df['data'].tolist() == ['2024-03-05', '2024-03-01', '2024-02-01', '2023-12-20']
+        assert df['versao'].tolist() == ['2', '1', '1', '1']
+        assert df['assunto'].tolist()[1] == 'Contas; Dividendos'
+        assert df['especie'].tolist()[-1] == ''
+        assert set(df['ticker']) == {'PETR4'}
+
+    def test_tipo_exato_antes_de_trecho(self):
+        periodo = (datetime.date(2023, 1, 1), datetime.date(2024, 12, 31))
+        df = self._documentos(*periodo, tipo='fato-relevante')
+        assert df['assunto'].tolist() == ['Novo', 'Antigo']
+        assert self._documentos(*periodo, tipo='RELEASE')['assunto'].tolist() == ['4T23']
+        assert len(self._documentos(*periodo, tipo='ata')) == 2
+        assert len(self._documentos(*periodo, tipo='politica de divulgacao')) == 1
+
+    def test_tipo_desconhecido_lista_categorias(self):
+        for tipo in ('xyz', ''):
+            with self.assertRaisesRegex(ValueError, 'Categorias: .*Fato Relevante'):
+                self._documentos(datetime.date(2024, 1, 1), datetime.date(2024, 12, 31), tipo=tipo)
+
+    def test_vazio_avisa_ate_onde_vai_o_arquivo(self):
+        with self.assertLogs('finbr.cvm', 'WARNING') as logs:
+            df = self._documentos(datetime.date(2024, 6, 1), datetime.date(2024, 6, 30))
+        assert df.empty
+        assert df.columns.tolist() == cvm.COLUNAS_DOCUMENTOS
+        assert '2024-05-02' in logs.output[0]
+
+    def test_periodo_invertido(self):
+        with self.assertRaises(ValueError):
+            self._documentos(datetime.date(2024, 6, 1), datetime.date(2024, 1, 1))
