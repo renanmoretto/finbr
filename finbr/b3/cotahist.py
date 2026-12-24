@@ -219,7 +219,22 @@ def _repara_linhas_longas(df_raw: pl.DataFrame) -> pl.DataFrame:
     return df_raw.with_columns(pl.col('full_str').replace(reparadas))
 
 
-def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
+def _filtra_tickers(corpo: pl.DataFrame, tickers: list[str]) -> pl.DataFrame:
+    inicio = sum(FIELD_SIZES[c] for c in ('TIPO_DE_REGISTRO', 'DATA_DO_PREGAO', 'CODIGO_BDI'))
+    codigo = pl.col('full_str').str.slice(inicio, FIELD_SIZES['CODIGO_DE_NEGOCIACAO'])
+    pedidos = [t.strip().upper() for t in tickers]
+    filtrado = corpo.with_columns(codigo.str.strip_chars().alias('codigo')).filter(
+        pl.col('codigo').is_in(pedidos)
+    )
+    logger.debug('cotahist: %d de %d linhas para %s', len(filtrado), len(corpo), pedidos)
+    achados = set(filtrado['codigo'])
+    faltando = [t for t in pedidos if t not in achados]
+    if faltando:
+        logger.warning('cotahist: sem negócios no arquivo para %s', ', '.join(faltando))
+    return filtrado.drop('codigo')
+
+
+def _read_bytes(dados: bytes | io.BytesIO, tickers: list[str] | None = None) -> pl.DataFrame:
     df_raw = pl.read_csv(
         dados,
         has_header=False,
@@ -227,7 +242,9 @@ def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
         encoding='latin1',
         truncate_ragged_lines=True,
     )
-    df_raw = _repara_linhas_longas(df_raw)
+    df_raw = _repara_linhas_longas(df_raw).slice(1, -1)  # dropa cabeçalho erodapé
+    if tickers:
+        df_raw = _filtra_tickers(df_raw, tickers)
 
     slices = {}
     start = 0
@@ -246,7 +263,6 @@ def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
             ]
         )
         .drop(['full_str'])
-        .slice(1, -1)  # dropa cabeçalho erodapé
         .with_columns(
             pl.col(DATE_COLUMNS).replace('', None).str.to_date(format='%Y%m%d'),
             pl.col(FLOAT32_COLUMNS).replace('', None).cast(pl.Float64).truediv(100).round(4),
@@ -274,7 +290,7 @@ def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
     return df
 
 
-def get_ano(ano: int, ssl_error: bool = False) -> pd.DataFrame:
+def get_ano(ano: int, ssl_error: bool = False, tickers: list[str] | None = None) -> pd.DataFrame:
     """Obtém o arquivo COTAHIST da B3 para o ano inteiro especificado.
     Para dados anteriores a 2014, a B3 não possui mais arquivos diários, apenas anuais.
 
@@ -284,6 +300,8 @@ def get_ano(ano: int, ssl_error: bool = False) -> pd.DataFrame:
         Ano para o qual os dados devem ser obtidos.
     ssl_error : bool, default=False
         Se True, levanta erros SSL durante o download.
+    tickers : list[str], opcional
+        Códigos de negociação exatos, ex. ['PETR4', 'AAPL34']. Padrão: todos.
 
     Retorna
     -------
@@ -291,11 +309,13 @@ def get_ano(ano: int, ssl_error: bool = False) -> pd.DataFrame:
         DataFrame contendo o arquivo COTAHIST da B3.
     """
     bytes_data = _requests_get_txt_anual(ano, ssl_error=ssl_error)
-    df_polars = _read_bytes(bytes_data)
+    df_polars = _read_bytes(bytes_data, tickers)
     return df_polars.to_pandas()
 
 
-def get(data: datetime.date | str, ssl_error: bool = False) -> pd.DataFrame:
+def get(
+    data: datetime.date | str, ssl_error: bool = False, tickers: list[str] | None = None
+) -> pd.DataFrame:
     """Obtém o arquivo COTAHIST da B3 para uma data específica via download.
 
     Parâmetros
@@ -304,6 +324,8 @@ def get(data: datetime.date | str, ssl_error: bool = False) -> pd.DataFrame:
         Data para a qual os dados devem ser obtidos.
     ssl_error : bool, default=False
         Se True, levanta erros SSL durante o download.
+    tickers : list[str], opcional
+        Códigos de negociação exatos, ex. ['PETR4', 'AAPL34']. Padrão: todos.
 
     Retorna
     -------
@@ -313,7 +335,7 @@ def get(data: datetime.date | str, ssl_error: bool = False) -> pd.DataFrame:
     if isinstance(data, str):
         data = datetime.datetime.strptime(data, '%Y-%m-%d').date()
     bytes_data = _requests_get_txt(data, ssl_error=ssl_error)
-    df_polars = _read_bytes(bytes_data)
+    df_polars = _read_bytes(bytes_data, tickers)
     return df_polars.to_pandas()
 
 

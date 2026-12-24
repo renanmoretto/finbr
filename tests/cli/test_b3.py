@@ -2,6 +2,7 @@ import json
 import unittest
 from unittest import mock
 
+import pandas as pd
 from typer.testing import CliRunner
 
 from finbr.b3.plantao_noticias import NoticiaB3
@@ -55,3 +56,15 @@ class TestTitulo(unittest.TestCase):
         }
         for headline, titulo in casos.items():
             assert _noticia(headline).titulo == titulo
+
+
+class TestCotahist(unittest.TestCase):
+    def test_ticker_chega_na_biblioteca(self):
+        for verbo, valor, funcao in (('ano', '2026', 'get_ano'), ('dia', '2026-12-22', 'get')):
+            df = pd.DataFrame({'CODIGO_DE_NEGOCIACAO': ['PETR4']})
+            with mock.patch(f'finbr.cli._b3._cotahist.{funcao}', return_value=df) as m:
+                r = CliRunner().invoke(
+                    app, ['b3', 'cotahist', verbo, valor, '--ticker', 'petr4,AAPL34', '-f', 'json']
+                )
+            assert r.exit_code == 0, r.output
+            assert m.call_args.kwargs['tickers'] == ['PETR4', 'AAPL34']

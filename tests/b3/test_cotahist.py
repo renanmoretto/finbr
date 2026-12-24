@@ -67,3 +67,13 @@ class TestCotahist(unittest.TestCase):
         df = cotahist.read_bytes(_arquivo(linha))
         assert df['PRECO_DE_EXERCICIO'][0] == 191000
         assert df['PRECO_DE_EXERCICIO_EM_PONTOS'][0] == 191000
+
+    def test_filtra_por_codigo_exato(self):
+        arquivo = _arquivo(
+            *(_linha(CODIGO_DE_NEGOCIACAO=c) for c in ('PETR4', 'PETR4F', 'AAPL34', 'VALE3'))
+        )
+        df = cotahist._read_bytes(arquivo, ['petr4', 'AAPL34'])
+        assert df['CODIGO_DE_NEGOCIACAO'].to_list() == ['PETR4', 'AAPL34']
+        with self.assertLogs('finbr.b3.cotahist', 'WARNING') as logs:
+            assert cotahist._read_bytes(arquivo, ['XXXX3']).is_empty()
+        assert 'XXXX3' in logs.output[0]

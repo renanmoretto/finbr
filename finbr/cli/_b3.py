@@ -10,12 +10,15 @@ import typer
 
 from ..b3 import cotahist as _cotahist
 from ..b3 import plantao_noticias
+from ._acao import _parse_tickers
 from ._dates import parse_date, parse_date_required
 from ._output import Format, emit
 
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(no_args_is_help=True)
+
+_TICKER = typer.Option(None, '--ticker', help='Só estes códigos: PETR4 ou PETR4,AAPL34.')
 
 cotahist_app = typer.Typer(no_args_is_help=True, help='Cotações históricas (arquivos COTAHIST da B3).')
 app.add_typer(cotahist_app, name='cotahist')
@@ -24,21 +27,23 @@ app.add_typer(cotahist_app, name='cotahist')
 @cotahist_app.command('dia', help='COTAHIST de um pregão específico.')
 def cotahist_dia(
     data: str = typer.Argument(..., help='Data do pregão (YYYY-MM-DD, today, -1d...).'),
+    ticker: Optional[list[str]] = _TICKER,
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
     d = parse_date_required(data)
-    df = _cotahist.get(d)
+    df = _cotahist.get(d, tickers=_parse_tickers(ticker or []))
     emit(df, fmt=fmt, output=output, title=f'COTAHIST {d.isoformat()}')
 
 
 @cotahist_app.command('ano', help='COTAHIST anual.')
 def cotahist_ano(
     ano: int = typer.Argument(..., help='Ano, ex. 2024.'),
+    ticker: Optional[list[str]] = _TICKER,
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    df = _cotahist.get_ano(ano)
+    df = _cotahist.get_ano(ano, tickers=_parse_tickers(ticker or []))
     emit(df, fmt=fmt, output=output, title=f'COTAHIST {ano}')
 
 
