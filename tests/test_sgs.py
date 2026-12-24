@@ -1,6 +1,8 @@
 import unittest
 from unittest import mock
 
+import requests
+
 from finbr import sgs
 
 _SOAP = b"""<?xml version="1.0" encoding="utf-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><ns1:getUltimoValorXMLResponse xmlns:ns1="http://publico.ws.casosdeuso.sgs.pec.bcb.gov.br"><getUltimoValorXMLReturn>&lt;?xml version='1.0' encoding='ISO-8859-1'?&gt;
@@ -58,3 +60,34 @@ class TestPesquisar(unittest.TestCase):
         with mock.patch('finbr.sgs.metadata', return_value={'codigo': 433}) as m:
             assert sgs.pesquisar('433') == [{'codigo': 433}]
         m.assert_called_once()
+
+
+class TestCatalogo(unittest.TestCase):
+    def setUp(self):
+        self.ruim = mock.Mock(status_code=200, content=b'<html>')
+        self.ruim.json.side_effect = requests.exceptions.JSONDecodeError('erro', '<html>', 0)
+        self.boa = mock.Mock(status_code=200, content=b'{}')
+        self.boa.json.return_value = {
+            'result': {'count': 1, 'results': [{'codigo_sgs': '1', 'title': 'Dólar'}]}
+        }
+
+    def _busca(self, *respostas):
+        with (
+            mock.patch('finbr.sgs.requests.get', side_effect=respostas) as get,
+            mock.patch('finbr.sgs.time.sleep') as sleep,
+            self.assertLogs('finbr.sgs', 'WARNING'),
+        ):
+            try:
+                return sgs._catalogo('dolar', 50, 20), get.call_count, sleep.call_count
+            except requests.RequestException as e:
+                return e, get.call_count, sleep.call_count
+
+    def test_resposta_que_nao_e_json_tenta_de_novo(self):
+        series, chamadas, esperas = self._busca(self.ruim, self.boa)
+        assert [s['codigo'] for s in series] == [1]
+        assert (chamadas, esperas) == (2, 1)
+
+    def test_desiste_com_erro_claro(self):
+        erro, chamadas, esperas = self._busca(self.ruim, self.ruim, self.ruim)
+        assert 'tente de novo' in str(erro)
+        assert (chamadas, esperas) == (3, 2)

@@ -20,6 +20,7 @@ _URL = 'https://api.bcb.gov.br'
 _URL_SOAP = 'https://www3.bcb.gov.br/wssgs/services/FachadaWSSGS'
 _URL_CATALOGO = 'https://dadosabertos.bcb.gov.br/api/3/action/package_search'
 DEFAULT_TIMEOUT = 20
+_ESPERAS_CATALOGO = (1, 3)
 _ERRO_JANELA_10_ANOS = 'O sistema aceita uma janela de consulta de, no máximo, 10 anos em séries de periodicidade diária'
 
 logger = logging.getLogger(__name__)
@@ -451,14 +452,32 @@ def metadata(codigo: int, timeout: int = DEFAULT_TIMEOUT) -> dict:
     }
 
 
+def _get_catalogo(params: dict, timeout: int) -> dict:
+    for espera in (*_ESPERAS_CATALOGO, None):
+        logger.debug('sgs: catálogo %s %s', _URL_CATALOGO, params)
+        response = requests.get(
+            _URL_CATALOGO, params=params, headers={'User-Agent': USER_AGENT}, timeout=timeout
+        )
+        response.raise_for_status()
+        try:
+            return response.json()['result']
+        except ValueError:
+            logger.warning(
+                'sgs: catálogo do BCB devolveu resposta que não é JSON (status %s, %d bytes)',
+                response.status_code,
+                len(response.content),
+            )
+        if espera is not None:
+            logger.warning('sgs: nova tentativa em %ds', espera)
+            time.sleep(espera)
+    raise requests.RequestException(
+        'sgs: o catálogo do BCB não devolveu JSON; tente de novo em instantes'
+    )
+
+
 def _catalogo(texto: str, limite: int, timeout: int) -> list[dict]:
     params = {'q': texto, 'fq': 'codigo_sgs:[* TO *]', 'rows': limite}
-    logger.debug('sgs: catálogo %s %s', _URL_CATALOGO, params)
-    response = requests.get(
-        _URL_CATALOGO, params=params, headers={'User-Agent': USER_AGENT}, timeout=timeout
-    )
-    response.raise_for_status()
-    resultado = response.json()['result']
+    resultado = _get_catalogo(params, timeout)
     logger.debug(
         'sgs: catálogo %r -> %d de %d', texto, len(resultado['results']), resultado['count']
     )
