@@ -1,5 +1,6 @@
 import datetime
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,7 +77,8 @@ class TestFii(unittest.TestCase):
         assert m.call_args.args[0] == ['HGLG11', 'KNCR11']
 
     def test_verbo_sem_ticker_cita_o_grupo_certo(self):
-        assert 'finbr fii <TICKER>' in self._run('', 'proventos').output
+        saida = re.sub(r'\x1b\[[\d;]*m', '', self._run('', 'proventos').output)
+        assert 'finbr fii <TICKER>' in saida
 
     def test_documentos(self):
         df = pd.DataFrame({'id': [1]})
