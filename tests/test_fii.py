@@ -219,3 +219,87 @@ class TestResultados(unittest.TestCase):
         assert df['financeiro'].tolist() == [161.9, 2, 160]
         assert len(completo) == len(_contas.RESULTADOS)
         assert vazio.empty and vazio.columns.tolist() == fii.COLUNAS_RESULTADOS
+
+
+class TestTrimestral(unittest.TestCase):
+    def _tabelas(self, **tabelas):
+        datas = ('2026-06-30', '2026-09-30')
+        geral = {('trimestral', 'geral', 2026): [_linha(d) for d in datas]}
+        return geral | {('trimestral', nome, 2026): linhas for nome, linhas in tabelas.items()}
+
+    def _chama(self, funcao, *args, **tabelas):
+        ano = mock.patch('finbr.fii._anos', return_value=range(2026, 2027))
+        with _com_b3(), _com_tabelas(self._tabelas(**tabelas)), ano:
+            return getattr(fii, funcao)('hglg11', *args)
+
+    def _ativo(self, data, valor, **campos):
+        colunas = {c: None for c in fii._ATIVOS} | {'Quantidade': '1', 'Valor': valor}
+        return _linha(data, **colunas | campos)
+
+    def _imovel(self, **campos):
+        vazio = {c: None for c in [*fii._IMOVEIS, *fii._IMOVEIS_NUMEROS]}
+        return _linha('2026-09-30', **vazio | campos)
+
+    def test_ativos(self):
+        linhas = [
+            self._ativo('2026-06-30', '9', Emissor='velho'),
+            self._ativo('2026-09-30', '1', Emissor='menor', CNPJ_Emissor='na'),
+            self._ativo(
+                '2026-09-30',
+                '2.5',
+                Emissor=' maior ',
+                CNPJ_Emissor='2773542000122',
+                Data_Vencimento='1899-12-31',
+            ),
+        ]
+        df = self._chama('ativos', ativo=linhas)
+        assert df.columns.tolist() == fii.COLUNAS_ATIVOS
+        assert df['emissor'].tolist() == ['maior', 'menor']
+        assert df['cnpj_emissor'].tolist() == ['02.773.542/0001-22', '']
+        assert df['vencimento'].tolist() == ['', '']
+        assert len(self._chama('ativos', 2026, 2026, ativo=linhas)) == 3
+
+    def test_carteira_antiga_nao_passa_por_atual(self):
+        df = self._chama('ativos', ativo=[self._ativo('2026-06-30', '9')])
+        assert df.empty and df.columns.tolist() == fii.COLUNAS_ATIVOS
+
+    def test_imoveis_e_terrenos(self):
+        terreno = _linha(
+            '2026-09-30',
+            Endereco='Rua B',
+            Outras_Caracteristicas_Relevantes='-',
+            Area='50',
+            Percentual_Terreno_Total_Investido='0.1',
+        )
+        renda = 'Imóveis para renda acabados'
+        df = self._chama(
+            'imoveis',
+            imovel=[
+                self._imovel(Classe=renda, Nome_Imovel='A', Percentual_Receitas_FII='0.1'),
+                self._imovel(Classe=renda, Nome_Imovel='B', Percentual_Receitas_FII='0.6'),
+            ],
+            terreno=[terreno],
+        )
+        assert df.columns.tolist() == fii.COLUNAS_IMOVEIS
+        assert df['imovel'].tolist() == ['B', 'A', '']
+        assert df['classe'].iloc[2] == 'Terrenos'
+        assert df['total_investido'].iloc[2] == 0.1
+        assert df['caracteristicas'].iloc[2] == ''
+        assert self._chama('imoveis').columns.tolist() == fii.COLUNAS_IMOVEIS
+
+    def test_inquilinos_sem_linhas_do_modelo(self):
+        def setor(nome, receita):
+            return _linha(
+                '2026-09-30',
+                Nome_Imovel='A',
+                Setor_Atuacao=nome,
+                Percentual_Receita_Imovel=receita,
+                Percentual_Receitas_FII=receita,
+            )
+
+        linhas = [setor('Setor1', '0'), setor('SetorN', ''), setor('Setor2', '0.2')]
+        df = self._chama(
+            'inquilinos', imovel_renda_acabado_inquilino=[*linhas, setor('Varejo', '0.8')]
+        )
+        assert df['setor'].tolist() == ['Varejo', 'Setor2']
+        assert self._chama('inquilinos').columns.tolist() == fii.COLUNAS_INQUILINOS

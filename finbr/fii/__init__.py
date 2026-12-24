@@ -53,13 +53,61 @@ _RESUMO = [
 ]
 COLUNAS_INDICADORES = ['ticker', 'data', *_INDICADORES.values()]
 COLUNAS_BALANCO = ['ticker', 'data', 'conta', 'descricao', 'valor']
+_ATIVOS = {
+    'Tipo': 'tipo',
+    'Emissor': 'emissor',
+    'CNPJ_Emissor': 'cnpj_emissor',
+    'Nome_Ativo': 'nome',
+    'Codigo_Acao': 'codigo',
+    'Emissao': 'emissao',
+    'Serie': 'serie',
+    'Data_Vencimento': 'vencimento',
+}
+_ATIVOS_NUMEROS = {'Quantidade': 'quantidade', 'Valor': 'valor'}
+_IMOVEIS = {
+    'Classe': 'classe',
+    'Nome_Imovel': 'imovel',
+    'Endereco': 'endereco',
+    'Outras_Caracteristicas_Relevantes': 'caracteristicas',
+}
+_IMOVEIS_NUMEROS = {
+    'Area': 'area',
+    'Numero_Unidades': 'unidades',
+    'Percentual_Vacancia': 'vacancia',
+    'Percentual_Inadimplencia': 'inadimplencia',
+    'Percentual_Receitas_FII': 'receita_fii',
+    'Percentual_Locado': 'locado',
+    'Percentual_Vendido': 'vendido',
+    'Percentual_Conclusao_Obras_Realizado': 'obras_realizado',
+    'Percentual_Conclusao_Obras_Previsto': 'obras_previsto',
+    'Custo_Construcao_Realizado': 'custo_realizado',
+    'Custo_Construcao_Previsto': 'custo_previsto',
+    'Percentual_Imovel_Total_Investido': 'total_investido',
+}
+_INQUILINOS = {'Nome_Imovel': 'imovel', 'Setor_Atuacao': 'setor'}
+_INQUILINOS_NUMEROS = {
+    'Percentual_Receita_Imovel': 'receita_imovel',
+    'Percentual_Receitas_FII': 'receita_fii',
+}
+COLUNAS_ATIVOS = ['ticker', 'data', *_ATIVOS.values(), *_ATIVOS_NUMEROS.values()]
+COLUNAS_IMOVEIS = [
+    'ticker',
+    'data',
+    'classe',
+    'imovel',
+    'endereco',
+    *_IMOVEIS_NUMEROS.values(),
+    'caracteristicas',
+]
+COLUNAS_INQUILINOS = ['ticker', 'data', *_INQUILINOS.values(), *_INQUILINOS_NUMEROS.values()]
 COLUNAS_RESULTADOS = ['ticker', 'data', 'descricao', 'contabil', 'financeiro']
 
 
 def _cnpj(digitos: str) -> str:
-    if not digitos:
+    d = re.sub(r'\D', '', digitos)
+    if len(d) < 11:
         return ''
-    d = re.sub(r'\D', '', digitos).zfill(14)
+    d = d.zfill(14)
     return f'{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}'
 
 
@@ -252,3 +300,103 @@ def resultados(
     df = df.assign(ticker=ticker, data=_fim_do_mes(df['data']))
     logger.debug('fii: %s resultados -> %d linhas', ticker, len(df))
     return df[COLUNAS_RESULTADOS].reset_index(drop=True)
+
+
+def _trimestral(
+    ticker: str,
+    cnpj: str,
+    nome: str,
+    textos: dict[str, str],
+    numeros: dict[str, str],
+    ano_inicio: int | None,
+    ano_fim: int | None,
+) -> pd.DataFrame:
+    """Linhas de uma tabela do informe trimestral, uma por ativo, com `data` ainda como na CVM."""
+    datas = _datas('trimestral', ticker, cnpj, ano_inicio, ano_fim)
+    df = _cvm.do_fundo('trimestral', nome, _anos(ano_inicio, ano_fim), cnpj)
+    if not df.empty:
+        df = df[df['Data_Referencia'].isin(datas)]
+    logger.debug('fii: %s tabela %s em %s -> %d linhas', ticker, nome, datas, len(df))
+    if df.empty:
+        return pd.DataFrame(columns=['ticker', 'data', *textos.values(), *numeros.values()])
+    out = _numeros(df, numeros)
+    for coluna, novo in textos.items():
+        out[novo] = df[coluna].fillna('').str.strip().replace('-', '')
+    return out.assign(ticker=ticker, data=_fim_do_mes(df['Data_Referencia']))
+
+
+def ativos(ticker: str, ano_inicio: int | None = None, ano_fim: int | None = None) -> pd.DataFrame:
+    """Títulos na carteira pelo informe trimestral da CVM: CRIs, cotas de FIIs, ações de SPEs etc.
+
+    Imóveis ficam em `imoveis`. Default: só o último trimestre; com `ano_inicio`/`ano_fim`,
+    todos os trimestres do período. Maiores valores primeiro, em reais.
+    Colunas: ticker, data, tipo, emissor, cnpj_emissor, nome, codigo, emissao, serie, vencimento,
+    quantidade, valor.
+    """
+    ticker = ticker.strip().upper()
+    cnpj = fundo(ticker)['cnpj']
+    df = _trimestral(ticker, cnpj, 'ativo', _ATIVOS, _ATIVOS_NUMEROS, ano_inicio, ano_fim)
+    df = df.assign(
+        cnpj_emissor=df['cnpj_emissor'].map(_cnpj),
+        vencimento=df['vencimento'].replace('1899-12-31', ''),
+    )
+    df = df.sort_values(['data', 'valor'], ascending=[True, False], kind='stable')
+    return df[COLUNAS_ATIVOS].reset_index(drop=True)
+
+
+def imoveis(ticker: str, ano_inicio: int | None = None, ano_fim: int | None = None) -> pd.DataFrame:
+    """Imóveis e terrenos do informe trimestral da CVM: área, vacância, inadimplência e receita.
+
+    Percentuais são frações: `receita_fii` é a parte do imóvel na receita do fundo e
+    `total_investido` a parte no total investido. Cada classe preenche só os campos dela, ex.
+    `vacancia` nos imóveis para renda e `obras_*` nos em construção. Imóveis de SPEs podem não
+    aparecer; as SPEs ficam em `ativos`. Default: só o último trimestre.
+    Colunas: ticker, data, classe, imovel, endereco, area (m²), unidades, vacancia, inadimplencia,
+    receita_fii, locado, vendido, obras_realizado, obras_previsto, custo_realizado,
+    custo_previsto, total_investido, caracteristicas.
+    """
+    ticker = ticker.strip().upper()
+    cnpj = fundo(ticker)['cnpj']
+    predios = _trimestral(ticker, cnpj, 'imovel', _IMOVEIS, _IMOVEIS_NUMEROS, ano_inicio, ano_fim)
+    terrenos = _trimestral(
+        ticker,
+        cnpj,
+        'terreno',
+        {k: v for k, v in _IMOVEIS.items() if k not in ('Classe', 'Nome_Imovel')},
+        {'Area': 'area', 'Percentual_Terreno_Total_Investido': 'total_investido'},
+        ano_inicio,
+        ano_fim,
+    ).assign(classe='Terrenos', imovel='')
+    partes = [df for df in (predios, terrenos) if not df.empty]
+    if not partes:
+        return pd.DataFrame(columns=COLUNAS_IMOVEIS)
+    df = pd.concat(partes, ignore_index=True).reindex(columns=COLUNAS_IMOVEIS)
+    df = df.sort_values(['data', 'classe', 'receita_fii'], ascending=[True, True, False])
+    return df.reset_index(drop=True)
+
+
+def inquilinos(
+    ticker: str, ano_inicio: int | None = None, ano_fim: int | None = None
+) -> pd.DataFrame:
+    """Setor dos inquilinos de cada imóvel e a parte deles na receita, pelo informe trimestral.
+
+    A CVM não divulga o nome dos inquilinos. `receita_imovel` e `receita_fii` são frações da
+    receita do imóvel e do fundo. Default: só o último trimestre.
+    Colunas: ticker, data, imovel, setor, receita_imovel, receita_fii.
+    """
+    ticker = ticker.strip().upper()
+    cnpj = fundo(ticker)['cnpj']
+    df = _trimestral(
+        ticker,
+        cnpj,
+        'imovel_renda_acabado_inquilino',
+        _INQUILINOS,
+        _INQUILINOS_NUMEROS,
+        ano_inicio,
+        ano_fim,
+    )
+    modelo = df['setor'].str.fullmatch(r'Setor\s?(\d+|N)').astype(bool)
+    zerado = (df[list(_INQUILINOS_NUMEROS.values())].fillna(0) == 0).all(axis=1)
+    df = df[~(modelo & zerado)]
+    df = df.sort_values(['data', 'receita_fii'], ascending=[True, False], kind='stable')
+    return df[COLUNAS_INQUILINOS].reset_index(drop=True)
