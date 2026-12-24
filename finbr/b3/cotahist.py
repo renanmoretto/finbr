@@ -48,6 +48,7 @@ FIELD_SIZES = {
 }
 
 _TAMANHO_DA_LINHA = sum(FIELD_SIZES.values())
+_FECHAMENTO_DO_ANO = datetime.timedelta(days=10)
 _UTF8_EM_LATIN1 = re.compile('[\xc2\xc3][\x80-\xbf]')
 
 DATE_COLUMNS = (
@@ -176,14 +177,14 @@ def _download_zip(url: str, ssl_error: bool) -> bytes:
     return r.content
 
 
-def _ttl_dia(data: datetime.date) -> float | None:
-    # pregão encerrado não muda mais; o arquivo do dia corrente ainda pode ser republicado
-    return None if data < datetime.date.today() else _cache.HORA
+def _ttl_dia(data: datetime.date) -> float:
+    fim_do_dia = datetime.datetime(data.year, data.month, data.day) + datetime.timedelta(days=1)
+    return _cache.ttl_fechado(fim_do_dia, _cache.HORA)
 
 
-def _ttl_ano(ano: int) -> float | None:
-    # o arquivo do ano corrente cresce a cada pregão
-    return None if ano < datetime.date.today().year else 6 * _cache.HORA
+def _ttl_ano(ano: int) -> float:
+    fechamento = datetime.datetime(ano + 1, 1, 1) + _FECHAMENTO_DO_ANO
+    return _cache.ttl_fechado(fechamento, 6 * _cache.HORA)
 
 
 def _requests_get_txt(data: datetime.date, ssl_error: bool = False) -> bytes:

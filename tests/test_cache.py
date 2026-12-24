@@ -126,11 +126,31 @@ class TestCotahistCache(CacheTestCase):
                 cotahist._requests_get_txt(datetime.date(2024, 10, 15))
         assert _cache.info()['arquivos'] == 0
 
-    def test_ttl(self):
+    def _baixado_em(self, nome: str, quando: datetime.datetime) -> None:
+        os.utime(self.dir / 'cotahist' / nome, (quando.timestamp(), quando.timestamp()))
+
+    def test_ano_baixado_antes_de_fechar_e_baixado_de_novo(self):
+        respostas = [mock.Mock(content=_zip(b'parcial')), mock.Mock(content=_zip(b'completo'))]
+        with mock.patch('finbr.b3.cotahist.requests.get', side_effect=respostas):
+            assert cotahist._requests_get_txt_anual(2020) == b'parcial'
+            self._baixado_em('COTAHIST_A2020.ZIP', datetime.datetime(2020, 12, 20))
+            assert cotahist._requests_get_txt_anual(2020) == b'completo'
+            self._baixado_em('COTAHIST_A2020.ZIP', datetime.datetime(2021, 1, 12))
+            assert cotahist._requests_get_txt_anual(2020) == b'completo'
+
+    def test_dia_baixado_antes_de_fechar_e_baixado_de_novo(self):
+        respostas = [mock.Mock(content=_zip(b'parcial')), mock.Mock(content=_zip(b'completo'))]
+        data = datetime.date(2024, 10, 15)
+        with mock.patch('finbr.b3.cotahist.requests.get', side_effect=respostas):
+            assert cotahist._requests_get_txt(data) == b'parcial'
+            self._baixado_em('COTAHIST_D15102024.ZIP', datetime.datetime(2024, 10, 15, 20))
+            assert cotahist._requests_get_txt(data) == b'completo'
+            self._baixado_em('COTAHIST_D15102024.ZIP', datetime.datetime(2024, 10, 16, 1))
+            assert cotahist._requests_get_txt(data) == b'completo'
+
+    def test_ttl_em_aberto(self):
         hoje = datetime.date.today()
-        assert cotahist._ttl_dia(hoje - datetime.timedelta(days=1)) is None
         assert cotahist._ttl_dia(hoje) == _cache.HORA
-        assert cotahist._ttl_ano(hoje.year - 1) is None
         assert cotahist._ttl_ano(hoje.year) == 6 * _cache.HORA
 
 

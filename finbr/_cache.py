@@ -6,6 +6,7 @@ Desligar: FINBR_NO_CACHE=1.
 
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 import time
@@ -26,6 +27,14 @@ def diretorio() -> Path:
 
 def ativo() -> bool:
     return os.environ.get('FINBR_NO_CACHE', '').lower() not in {'1', 'true', 'yes'}
+
+
+def ttl_fechado(fechamento: datetime.datetime, aberto: float) -> float:
+    """Validade de um arquivo que só fica completo em `fechamento`.
+
+    Baixado depois disso, nunca expira; baixado antes, vale `aberto` segundos.
+    """
+    return max(aberto, time.time() - fechamento.timestamp())
 
 
 def obter(chave: str, ttl: float | None, buscar: Callable[[], bytes]) -> bytes:
