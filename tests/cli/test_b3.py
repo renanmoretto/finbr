@@ -1,0 +1,41 @@
+import json
+import unittest
+from unittest import mock
+
+from typer.testing import CliRunner
+
+from finbr.b3.plantao_noticias import NoticiaB3
+from finbr.cli import app
+
+
+def _noticia(headline: str) -> NoticiaB3:
+    return NoticiaB3(
+        {
+            'IdAgencia': 18,
+            'content': '',
+            'dateTime': '2026-12-22 18:29:39',
+            'headline': headline,
+            'id': 1,
+        }
+    )
+
+
+class TestNoticias(unittest.TestCase):
+    def _tickers(self, ticker: str) -> list[str]:
+        noticias = [
+            _noticia('PETROBRAS (PETR-N2) - Fato Relevante - 22/12/26'),
+            _noticia('FII HGLG PAX (HGLG) - Fato Relevante - 22/12/26'),
+        ]
+        with mock.patch('finbr.cli._b3.plantao_noticias.get', return_value=noticias):
+            r = CliRunner().invoke(app, ['b3', 'noticias', '--ticker', ticker, '-f', 'json'])
+        assert r.exit_code == 0, r.output
+        return [linha['ticker'] for linha in json.loads(r.stdout)]
+
+    def test_ticker_completo_ou_codigo(self):
+        assert self._tickers('PETR4') == ['PETR']
+        assert self._tickers('petr') == ['PETR']
+        assert self._tickers('HGLG11') == ['HGLG']
+
+    def test_sem_noticias_avisa(self):
+        with self.assertLogs('finbr.cli._b3', 'WARNING'):
+            assert self._tickers('ZZZZ3') == []

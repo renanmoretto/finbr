@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +12,8 @@ from ..b3 import cotahist as _cotahist
 from ..b3 import plantao_noticias
 from ._dates import parse_date, parse_date_required
 from ._output import Format, emit
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -43,7 +46,7 @@ def cotahist_ano(
 def noticias(
     since: Optional[str] = typer.Option(None, '--since', help='Data inicial (default: hoje).'),
     until: Optional[str] = typer.Option(None, '--until', help='Data final (default: hoje).'),
-    ticker: Optional[str] = typer.Option(None, '--ticker', help='Filtra por ticker.'),
+    ticker: Optional[str] = typer.Option(None, '--ticker', help='Filtra pela empresa ou fundo: PETR4, HGLG11.'),
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
@@ -59,5 +62,8 @@ def noticias(
         for n in items
     ]
     if ticker:
-        rows = [r for r in rows if r['ticker'].upper() == ticker.upper()]
+        codigo = ticker.strip().upper()[:4]
+        rows = [r for r in rows if r['ticker'].upper()[:4] == codigo]
+        if not rows:
+            logger.warning('sem notícias de %s no período pedido', codigo)
     emit(rows, fmt=fmt, output=output, title='B3 — plantão de notícias')
