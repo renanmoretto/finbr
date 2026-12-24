@@ -57,3 +57,13 @@ class TestCotahist(unittest.TestCase):
     def test_volume_em_reais(self):
         df = cotahist.read_bytes(_arquivo(_linha(VOLUME_TOTAL_NEGOCIADO='4469156032')))
         assert df['VOLUME_TOTAL_NEGOCIADO'][0] == 44691560.32
+
+    def test_exercicio_em_pontos_tem_seis_decimais(self):
+        linha = _linha(
+            CODIGO_DE_NEGOCIACAO='IBOVX191',
+            PRECO_DE_EXERCICIO='19100000',
+            PRECO_DE_EXERCICIO_EM_PONTOS='191000000000',
+        )
+        df = cotahist.read_bytes(_arquivo(linha))
+        assert df['PRECO_DE_EXERCICIO'][0] == 191000
+        assert df['PRECO_DE_EXERCICIO_EM_PONTOS'][0] == 191000

@@ -63,7 +63,6 @@ FLOAT32_COLUMNS = (
     'PRECO_MELHOR_OFERTA_DE_COMPRA',
     'PRECO_MELHOR_OFERTA_DE_VENDAS',
     'PRECO_DE_EXERCICIO',
-    'PRECO_DE_EXERCICIO_EM_PONTOS',
 )
 
 FLOAT64_COLUMNS = ('QUANTIDADE_NEGOCIADA',)
@@ -256,6 +255,10 @@ def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
             .cast(pl.Float64)
             .truediv(100)
             .round(2),
+            pl.col('PRECO_DE_EXERCICIO_EM_PONTOS')
+            .replace('', None)
+            .cast(pl.Float64)
+            .truediv(1_000_000),
             pl.col(FLOAT64_COLUMNS).replace('', None).cast(pl.Float64),
             pl.col(UINT32_COLUMNS).replace('', None).cast(pl.UInt32, strict=False),
             pl.col('CODIGO_BDI').map_elements(lambda x: CODBDI.get(x, x), return_dtype=pl.Utf8),
