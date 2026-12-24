@@ -250,6 +250,21 @@ def fluxo(
     )
 
 
+@app.command(help='Número de ações e ações em tesouraria por trimestre, dados da CVM.')
+def capital(
+    ctx: typer.Context,
+    ano_inicio: Optional[int] = typer.Option(None, '--ano-inicio', help='Default: ano anterior.'),
+    ano_fim: Optional[int] = _ANO_FIM,
+    fmt: Format = typer.Option(Format.auto, '--format', '-f'),
+    output: Optional[Path] = typer.Option(None, '--output', '-o'),
+) -> None:
+    ticker, fmt, output = _resolve(ctx, fmt, output)
+    data = cvm.capital(ticker, ano_inicio, ano_fim)
+    if data.empty:
+        raise typer.BadParameter(f'sem número de ações na CVM para {ticker} no período pedido')
+    emit(data, fmt=fmt, output=output, title=f'{ticker} — número de ações (CVM)')
+
+
 @app.command(help='Histórico de preços (Yahoo Finance). Aceita vários tickers: PETR4,VALE3.')
 def precos(
     ctx: typer.Context,

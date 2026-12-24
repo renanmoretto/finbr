@@ -145,3 +145,23 @@ class TestAcaoCli(unittest.TestCase):
             r = self.runner.invoke(app, ['acao', 'PETR4', 'balanco', '--ano-inicio', '2005'])
         assert r.exit_code == 2
         assert 'sem balanço' in r.output
+
+    def test_capital_cvm(self):
+        df = pd.DataFrame(
+            [['VALE3', '2026-09-30', 10, 0, 10, 1, 0, 1]], columns=cvm.COLUNAS_CAPITAL
+        )
+        with mock.patch('finbr.cvm.capital', return_value=df) as m:
+            r = self.runner.invoke(
+                app, ['acao', 'vale3', 'capital', '--ano-inicio', '2026', '-f', 'json']
+            )
+        assert r.exit_code == 0, r.output
+        m.assert_called_once_with('VALE3', 2026, None)
+        assert json.loads(r.output)[0]['total'] == 10
+
+    def test_capital_vazio_rejeita(self):
+        with mock.patch(
+            'finbr.cvm.capital', return_value=pd.DataFrame(columns=cvm.COLUNAS_CAPITAL)
+        ):
+            r = self.runner.invoke(app, ['acao', 'VALE3', 'capital', '--ano-fim', '2005'])
+        assert r.exit_code == 2
+        assert 'sem número de ações' in r.output
