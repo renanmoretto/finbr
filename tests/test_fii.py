@@ -303,3 +303,13 @@ class TestTrimestral(unittest.TestCase):
         )
         assert df['setor'].tolist() == ['Varejo', 'Setor2']
         assert self._chama('inquilinos').columns.tolist() == fii.COLUNAS_INQUILINOS
+
+
+class TestProventos(unittest.TestCase):
+    def test_proventos(self):
+        linha = {'data_com': '2026-11-30', 'data_pagamento': None, 'tipo': 'R', 'valor': 1.17}
+        for linhas in ([linha], []):
+            with _com_b3(), mock.patch('finbr.fundamentus.proventos_fii', return_value=linhas):
+                df = fii.proventos('hglg11')
+            assert df.columns.tolist() == fii.COLUNAS_PROVENTOS
+            assert df['ticker'].tolist() == ['HGLG11'] * len(linhas)

@@ -13,6 +13,7 @@ import re
 import pandas as pd
 import requests
 
+from .. import fundamentus
 from . import _b3, _cvm
 from ._contas import BALANCO, RESULTADOS
 
@@ -100,6 +101,7 @@ COLUNAS_IMOVEIS = [
     'caracteristicas',
 ]
 COLUNAS_INQUILINOS = ['ticker', 'data', *_INQUILINOS.values(), *_INQUILINOS_NUMEROS.values()]
+COLUNAS_PROVENTOS = ['ticker', 'data_com', 'data_pagamento', 'tipo', 'valor']
 COLUNAS_RESULTADOS = ['ticker', 'data', 'descricao', 'contabil', 'financeiro']
 
 
@@ -400,3 +402,15 @@ def inquilinos(
     df = df[~(modelo & zerado)]
     df = df.sort_values(['data', 'receita_fii'], ascending=[True, False], kind='stable')
     return df[COLUNAS_INQUILINOS].reset_index(drop=True)
+
+
+def proventos(ticker: str) -> pd.DataFrame:
+    """Rendimentos e amortizações por cota, em reais, do mais recente ao mais antigo (Fundamentus).
+
+    `data_com` é o último dia para ter a cota e receber o provento.
+    Colunas: ticker, data_com, data_pagamento, tipo, valor.
+    """
+    ticker = ticker.strip().upper()
+    fundo(ticker)
+    df = pd.DataFrame(fundamentus.proventos_fii(ticker), columns=COLUNAS_PROVENTOS[1:])
+    return df.assign(ticker=ticker)[COLUNAS_PROVENTOS]
