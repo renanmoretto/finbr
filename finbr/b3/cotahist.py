@@ -3,13 +3,14 @@ import re
 import logging
 import zipfile
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
 import pandas as pd
 import polars as pl
 
-from .. import _cache
+from .. import _cache, dias_uteis
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +220,7 @@ def _repara_linhas_longas(df_raw: pl.DataFrame) -> pl.DataFrame:
     return df_raw.with_columns(pl.col('full_str').replace(reparadas))
 
 
-def _filtra_tickers(corpo: pl.DataFrame, tickers: list[str]) -> pl.DataFrame:
+def _filtra_tickers(corpo: pl.DataFrame, tickers: list[str], avisar: bool = True) -> pl.DataFrame:
     inicio = sum(FIELD_SIZES[c] for c in ('TIPO_DE_REGISTRO', 'DATA_DO_PREGAO', 'CODIGO_BDI'))
     codigo = pl.col('full_str').str.slice(inicio, FIELD_SIZES['CODIGO_DE_NEGOCIACAO'])
     pedidos = [t.strip().upper() for t in tickers]
@@ -229,12 +230,14 @@ def _filtra_tickers(corpo: pl.DataFrame, tickers: list[str]) -> pl.DataFrame:
     logger.debug('cotahist: %d de %d linhas para %s', len(filtrado), len(corpo), pedidos)
     achados = set(filtrado['codigo'])
     faltando = [t for t in pedidos if t not in achados]
-    if faltando:
+    if faltando and avisar:
         logger.warning('cotahist: sem negócios no arquivo para %s', ', '.join(faltando))
     return filtrado.drop('codigo')
 
 
-def _read_bytes(dados: bytes | io.BytesIO, tickers: list[str] | None = None) -> pl.DataFrame:
+def _read_bytes(
+    dados: bytes | io.BytesIO, tickers: list[str] | None = None, avisar: bool = True
+) -> pl.DataFrame:
     df_raw = pl.read_csv(
         dados,
         has_header=False,
@@ -244,7 +247,7 @@ def _read_bytes(dados: bytes | io.BytesIO, tickers: list[str] | None = None) -> 
     )
     df_raw = _repara_linhas_longas(df_raw).slice(1, -1)  # dropa cabeçalho erodapé
     if tickers:
-        df_raw = _filtra_tickers(df_raw, tickers)
+        df_raw = _filtra_tickers(df_raw, tickers, avisar)
 
     slices = {}
     start = 0
@@ -337,6 +340,57 @@ def get(
     bytes_data = _requests_get_txt(data, ssl_error=ssl_error)
     df_polars = _read_bytes(bytes_data, tickers)
     return df_polars.to_pandas()
+
+
+def _le_pregao(data: datetime.date, tickers: list[str]) -> pl.DataFrame | None:
+    try:
+        dados = _requests_get_txt(data)
+    except requests.HTTPError as e:
+        if e.response is None or e.response.status_code != 404:
+            raise
+        logger.debug('cotahist: sem arquivo da B3 para %s', data)
+        return None
+    return _read_bytes(dados, tickers, avisar=False)
+
+
+def get_ultimos(tickers: list[str], pregoes: int = 21) -> tuple[pd.DataFrame, list[datetime.date]]:
+    """Negócios de `tickers` nos últimos pregões, a partir dos arquivos diários da B3.
+
+    Parâmetros
+    ----------
+    tickers : list[str]
+        Códigos de negociação exatos, ex. ['PETR4', 'AAPL34'].
+    pregoes : int, default=21
+        Quantidade de pregões, contados para trás a partir do último publicado.
+
+    Retorna
+    -------
+    tuple[pandas.DataFrame, list[datetime.date]]
+        As linhas do COTAHIST em ordem de data e as datas dos pregões lidos. Um ticker sem
+        negócios em um pregão não tem linha nele, mas a data continua na lista.
+    """
+    if pregoes < 1:
+        raise ValueError(f'número de pregões inválido: {pregoes}')
+    hoje = datetime.date.today()
+    dias = [hoje - datetime.timedelta(k) for k in range(2 * pregoes + 10)]
+    dias = [d for d in dias if dias_uteis.dia_util(d)]
+
+    lidos: dict[datetime.date, pl.DataFrame] = {}
+    with ThreadPoolExecutor(4) as pool:
+        while dias and len(lidos) < pregoes:
+            falta = pregoes - len(lidos)
+            lote, dias = dias[:falta], dias[falta:]
+            linhas = pool.map(lambda d: _le_pregao(d, tickers), lote)
+            lidos |= {d: df for d, df in zip(lote, linhas) if df is not None}
+    if not lidos:
+        raise requests.RequestException('cotahist: nenhum arquivo diário da B3 disponível')
+
+    datas = sorted(lidos)
+    df = pl.concat([lidos[d] for d in datas])
+    logger.info(
+        'cotahist: %d linhas em %d pregões, de %s a %s', len(df), len(datas), datas[0], datas[-1]
+    )
+    return df.to_pandas(), datas
 
 
 def read_bytes(dados: bytes | io.BytesIO) -> pd.DataFrame:

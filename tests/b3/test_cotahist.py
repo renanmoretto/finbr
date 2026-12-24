@@ -1,4 +1,8 @@
+import datetime
 import unittest
+from unittest import mock
+
+import requests
 
 from finbr.b3 import cotahist
 
@@ -77,3 +81,49 @@ class TestCotahist(unittest.TestCase):
         with self.assertLogs('finbr.b3.cotahist', 'WARNING') as logs:
             assert cotahist._read_bytes(arquivo, ['XXXX3']).is_empty()
         assert 'XXXX3' in logs.output[0]
+
+
+class TestUltimos(unittest.TestCase):
+    def _get(self, publicados, pregoes, status=404):
+        def baixar(data):
+            if data not in publicados:
+                resposta = requests.Response()
+                resposta.status_code = status
+                raise requests.HTTPError(response=resposta)
+            linhas = [
+                _linha(CODIGO_DE_NEGOCIACAO=c, DATA_DO_PREGAO=data.strftime('%Y%m%d'))
+                for c in publicados[data]
+            ]
+            return _arquivo(*linhas)
+
+        class Hoje(datetime.date):
+            @classmethod
+            def today(cls):
+                return cls(2027, 1, 5)
+
+        with (
+            mock.patch('finbr.b3.cotahist._requests_get_txt', side_effect=baixar),
+            mock.patch('finbr.b3.cotahist.datetime.date', Hoje),
+        ):
+            return cotahist.get_ultimos(['AAPL34'], pregoes)
+
+    def test_pula_dias_sem_arquivo_e_atravessa_o_ano(self):
+        d = datetime.date
+        publicados = {
+            d(2027, 1, 4): ['AAPL34', 'PETR4'],
+            d(2026, 12, 30): ['PETR4'],
+            d(2026, 12, 29): ['AAPL34'],
+            d(2026, 12, 28): ['AAPL34'],
+        }
+        with self.assertNoLogs('finbr.b3.cotahist', 'WARNING'):
+            df, datas = self._get(publicados, 3)
+        assert datas == [d(2026, 12, 29), d(2026, 12, 30), d(2027, 1, 4)]
+        assert [x.date() for x in df['DATA_DO_PREGAO']] == [d(2026, 12, 29), d(2027, 1, 4)]
+
+    def test_falhas(self):
+        with self.assertRaisesRegex(requests.RequestException, 'nenhum arquivo'):
+            self._get({}, 2)
+        with self.assertRaises(requests.HTTPError):
+            self._get({}, 2, status=500)
+        with self.assertRaisesRegex(ValueError, 'inválido'):
+            self._get({}, 0)
