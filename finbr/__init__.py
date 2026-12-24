@@ -1,6 +1,7 @@
 import pandas as pd
 
 from . import b3
+from . import bdr
 from . import correcao
 from . import cvm
 from . import dias_uteis
