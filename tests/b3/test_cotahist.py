@@ -53,3 +53,7 @@ class TestCotahist(unittest.TestCase):
         with self.assertNoLogs('finbr.b3.cotahist', 'WARNING'):
             df = cotahist.read_bytes(_arquivo(_linha(NOME_DA_EMPRESA='OCEÂNIA')))
         assert df['NOME_DA_EMPRESA'].tolist() == ['OCEÂNIA']
+
+    def test_volume_em_reais(self):
+        df = cotahist.read_bytes(_arquivo(_linha(VOLUME_TOTAL_NEGOCIADO='4469156032')))
+        assert df['VOLUME_TOTAL_NEGOCIADO'][0] == 44691560.32

@@ -66,10 +66,7 @@ FLOAT32_COLUMNS = (
     'PRECO_DE_EXERCICIO_EM_PONTOS',
 )
 
-FLOAT64_COLUMNS = (
-    'VOLUME_TOTAL_NEGOCIADO',
-    'QUANTIDADE_NEGOCIADA',
-)
+FLOAT64_COLUMNS = ('QUANTIDADE_NEGOCIADA',)
 
 UINT32_COLUMNS = (
     'FATOR_DE_COTACAO',
@@ -254,6 +251,11 @@ def _read_bytes(dados: bytes | io.BytesIO) -> pl.DataFrame:
         .with_columns(
             pl.col(DATE_COLUMNS).replace('', None).str.to_date(format='%Y%m%d'),
             pl.col(FLOAT32_COLUMNS).replace('', None).cast(pl.Float64).truediv(100).round(4),
+            pl.col('VOLUME_TOTAL_NEGOCIADO')
+            .replace('', None)
+            .cast(pl.Float64)
+            .truediv(100)
+            .round(2),
             pl.col(FLOAT64_COLUMNS).replace('', None).cast(pl.Float64),
             pl.col(UINT32_COLUMNS).replace('', None).cast(pl.UInt32, strict=False),
             pl.col('CODIGO_BDI').map_elements(lambda x: CODBDI.get(x, x), return_dtype=pl.Utf8),
