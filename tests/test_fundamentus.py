@@ -1,11 +1,26 @@
 import unittest
 from unittest import mock
 
+import requests
+
 from finbr import fundamentus
 
 
 def _pagina(html: str):
     return mock.patch('finbr.fundamentus._request', return_value=mock.Mock(text=html))
+
+
+class TestRequest(unittest.TestCase):
+    def test_repete_pagina_vazia(self):
+        vazia = mock.Mock(content=b'', status_code=200)
+        cheia = mock.Mock(content=b'ok', status_code=200)
+        with mock.patch('finbr.fundamentus.time.sleep'):
+            with mock.patch('finbr.fundamentus.requests.get', side_effect=[vazia, cheia]):
+                assert fundamentus._request('http://x') is cheia
+            with mock.patch('finbr.fundamentus.requests.get', return_value=vazia) as m:
+                with self.assertRaisesRegex(requests.RequestException, 'página vazia'):
+                    fundamentus._request('http://x')
+        assert m.call_count == 3
 
 
 class TestDetalhes(unittest.TestCase):

@@ -1,6 +1,7 @@
 import datetime
 import logging
 import re
+import time
 
 import requests
 from bs4 import BeautifulSoup
@@ -10,16 +11,25 @@ from .._http import USER_AGENT
 
 
 URL = 'https://fundamentus.com.br'
+_TENTATIVAS = 3
 
 logger = logging.getLogger(__name__)
 
 
 def _request(url: str) -> requests.Response:
-    logger.debug('fundamentus: GET %s', url)
-    response = requests.get(url, headers={'User-Agent': USER_AGENT}, timeout=30)
-    logger.debug('fundamentus: %s -> %s (%d bytes)', url, response.status_code, len(response.content))
-    response.raise_for_status()
-    return response
+    for tentativa in range(1, _TENTATIVAS + 1):
+        logger.debug('fundamentus: GET %s', url)
+        response = requests.get(url, headers={'User-Agent': USER_AGENT}, timeout=30)
+        logger.debug(
+            'fundamentus: %s -> %s (%d bytes)', url, response.status_code, len(response.content)
+        )
+        response.raise_for_status()
+        if response.content:
+            return response
+        logger.info('fundamentus: %s vazio (tentativa %d de %d)', url, tentativa, _TENTATIVAS)
+        if tentativa < _TENTATIVAS:
+            time.sleep(tentativa)
+    raise requests.RequestException(f'fundamentus: {url} devolveu página vazia; tente de novo')
 
 
 _COLUNAS_RESULTADO = {
