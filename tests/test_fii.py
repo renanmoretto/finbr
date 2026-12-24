@@ -371,6 +371,63 @@ class TestDocumentos(unittest.TestCase):
                 fii.documentos('HGLG11', tipo='--')
 
 
+class TestRelatorio(unittest.TestCase):
+    def _relatorio(self, *docs, conteudo=b'<p>texto</p>', **kw):
+        with _com_b3(), _com_documentos(*docs):
+            with mock.patch('finbr.fii._fnet.baixar', return_value=conteudo) as m:
+                out = fii.relatorio('hglg11', **kw)
+        m.assert_called_once_with(out['id'])
+        return out
+
+    def test_ultimo_gerencial_ativo(self):
+        out = self._relatorio(
+            _doc(9, '20/12/2026 10:00', '30/11/2026', situacao='I'),
+            _doc(8, '18/12/2026 10:00', '31/08/2026'),
+            _doc(7, '10/12/2026 10:00', '11/2026'),
+            _doc(6, '11/12/2026 10:00', '11/12/2026', 'Outros Relatórios'),
+        )
+        assert out['id'] == 7
+        assert out['ticker'] == 'HGLG11'
+        assert out['paginas'] == ['texto']
+        json.dumps(out)
+
+    def test_referencia_futura_ou_vazia_usa_a_entrega(self):
+        out = self._relatorio(
+            _doc(3, '10/12/2026 10:00', '30/11/2026'),
+            _doc(2, '10/10/2026 10:00', '30/09/2062'),
+            _doc(1, '10/09/2026 10:00', ''),
+        )
+        assert out['id'] == 3
+
+    def test_por_tipo_e_por_id(self):
+        docs = (
+            _doc(3, '10/12/2026 10:00', '30/11/2026'),
+            _doc(2, '10/03/2026 10:00', '31/12/2025', 'Demonstrações Financeiras'),
+            _doc(1, '09/03/2026 10:00', '31/12/2025', situacao='I'),
+        )
+        assert self._relatorio(*docs, tipo='demonstracoes financeiras')['id'] == 2
+        assert self._relatorio(*docs, id_documento=1)['situacao'] == 'inativo'
+
+    def test_erros(self):
+        doc = _doc(1, '09/03/2026 10:00', '31/12/2025', 'Regulamento')
+        with _com_b3(), _com_documentos(doc):
+            with self.assertRaisesRegex(
+                ValueError, 'documento 5 não encontrado entre os de HGLG11'
+            ):
+                fii.relatorio('HGLG11', id_documento=5)
+            with self.assertRaisesRegex(ValueError, "sem 'Relatório Gerencial'.*Regulamento"):
+                fii.relatorio('HGLG11')
+            with self.assertRaisesRegex(ValueError, 'não os dois'):
+                fii.relatorio('HGLG11', tipo='x', id_documento=1)
+        with _com_b3(), _com_documentos(), self.assertRaisesRegex(ValueError, 'nenhum'):
+            fii.relatorio('HGLG11')
+
+    def test_sem_texto_avisa(self):
+        with self.assertLogs('finbr.fii', 'WARNING') as logs:
+            self._relatorio(_doc(1, '09/03/2026 10:00', '02/2026'), conteudo=b'<img>')
+        assert 'sem texto' in logs.output[0]
+
+
 class TestFnet(unittest.TestCase):
     def test_listar_pagina_ate_o_fim(self):
         paginas = [

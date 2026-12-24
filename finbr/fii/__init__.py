@@ -15,7 +15,7 @@ import requests
 
 from .. import fundamentus
 from ..cvm import _normaliza
-from . import _b3, _cvm, _fnet
+from . import _b3, _cvm, _fnet, _texto
 from ._contas import BALANCO, RESULTADOS
 
 logger = logging.getLogger(__name__)
@@ -483,7 +483,7 @@ def documentos(
     `tipo` filtra por categoria, tipo ou espécie, sem diferenciar acentos e maiúsculas:
     'relatório gerencial', 'fato relevante', 'demonstrações financeiras'. O período é o da data
     de entrega; default: últimos 12 meses. `situacao` é 'inativo' quando uma versão mais nova
-    substituiu o documento.
+    substituiu o documento. O texto de qualquer um sai com `relatorio(ticker, id_documento=id)`.
     Mais recentes primeiro.
     Colunas: ticker, id, data, data_referencia, categoria, tipo, especie, situacao, versao, link.
     """
@@ -511,3 +511,49 @@ def documentos(
         df = filtrado
     logger.debug('fnet: %s documentos -> %d linhas', ticker, len(df))
     return df.reset_index(drop=True)
+
+
+def _mais_recente(df: pd.DataFrame) -> pd.Series:
+    """O de referência mais nova; a reentrega de um relatório antigo não passa na frente."""
+    referencia = df['data_referencia'].where(df['data_referencia'] != '', df['data'])
+    referencia = referencia.where(referencia <= df['data'], df['data']).str[:7]
+    ordem = df.assign(referencia=referencia)
+    return ordem.sort_values(['referencia', 'data', 'id'], ascending=False).iloc[0]
+
+
+def relatorio(ticker: str, tipo: str | None = None, id_documento: int | None = None) -> dict:
+    """Texto do último relatório gerencial do fundo, ou de qualquer documento do FNET.
+
+    `tipo` troca o relatório gerencial pelo documento ativo mais recente de outro tipo
+    ('fato relevante', 'demonstrações financeiras'); `id_documento` pega um documento específico
+    da lista de `documentos`. Lê PDF e os informes em HTML. PDF só com imagens sai sem texto.
+    Chaves: as colunas de `documentos` mais `paginas` (lista com o texto de cada página).
+    """
+    if tipo is not None and id_documento is not None:
+        raise ValueError('use tipo ou id, não os dois')
+    ticker = ticker.strip().upper()
+    df = _tabela_documentos(ticker, _fnet.listar(fundo(ticker)['cnpj']))
+    if id_documento is not None:
+        escolhidos = df[df['id'] == id_documento]
+        if escolhidos.empty:
+            raise ValueError(f'documento {id_documento} não encontrado entre os de {ticker}')
+    else:
+        tipo = tipo or 'Relatório Gerencial'
+        vigentes = df[df['situacao'] == 'ativo']
+        escolhidos = _filtra_tipo(vigentes, tipo) if not vigentes.empty else vigentes
+        if escolhidos.empty:
+            raise ValueError(
+                f'{ticker} sem {tipo!r} no FNET. Tipos: {_tipos(vigentes) or "nenhum"}'
+            )
+
+    documento = _mais_recente(escolhidos)[COLUNAS_DOCUMENTOS].to_dict()
+    documento = {k: v.item() if hasattr(v, 'item') else v for k, v in documento.items()}
+    logger.debug('fnet: %s documento %s (%s)', ticker, documento['id'], documento['tipo'])
+    paginas = _texto.paginas(_fnet.baixar(documento['id']))
+    if not any(paginas):
+        logger.warning(
+            'fnet: documento %s sem texto (provavelmente imagens); abra %s',
+            documento['id'],
+            documento['link'],
+        )
+    return {**documento, 'paginas': paginas}
