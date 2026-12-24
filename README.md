@@ -1,6 +1,6 @@
 # finbr
 
-**CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
+**CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), BDRs, demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
 
 ```bash
 $ finbr macro cdi
@@ -79,6 +79,7 @@ Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro e
 | O que diz o último relatório gerencial do HGLG11? | `finbr fii HGLG11 relatorio` |
 | Quais CRIs o KNCR11 tem na carteira? (CVM) | `finbr fii KNCR11 ativos -f json` |
 | Vacância e área dos imóveis do HGLG11 (CVM) | `finbr fii HGLG11 imoveis -f json` |
+| O BDR da SAP tem liquidez? (B3) | `finbr bdr SAPP34 -f json` |
 | Notícias da PETR4 na última semana | `finbr b3 noticias --since -7d --ticker PETR4 -f json` |
 | Quantos dias úteis até o vencimento do DI1F27? | `finbr di1 DI1F27 dias` |
 
@@ -89,6 +90,7 @@ Para usar, mande o link deste repositório para o seu agente e peça para ele us
 ```
 finbr acao <ticker> [verbo]   — info, dividendos, resultados, balanco, fluxo, capital, documentos, precos, ...
 finbr fii <ticker> [verbo]    — info, indicadores, balanco, resultados, ativos, imoveis, inquilinos, proventos, documentos, relatorio, precos
+finbr bdr <ticker> [verbo]    — info (cadastro e liquidez), precos
 finbr indice <nome> [verbo]   — precos, composicao
 finbr macro <verbo>           — cdi, selic, ipca, acumulado, corrigir, serie, buscar, info
 finbr di1 <ticker> <verbo>    — vencimento, dias, taxa, pu, dv01
@@ -141,7 +143,7 @@ finbr dus delta today -n -5
 
 ## Cache
 
-Downloads de COTAHIST, séries do SGS, arquivos da CVM e documentos de FIIs ficam em cache em disco, então repetir um comando é instantâneo.
+Downloads de COTAHIST, séries do SGS, arquivos da CVM, documentos de FIIs e cadastro de BDRs ficam em cache em disco, então repetir um comando é instantâneo.
 
 ```bash
 finbr cache info                         # onde está e quanto ocupa
@@ -150,7 +152,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ```
 
 - Diretório: `~/.cache/finbr` (ou `$XDG_CACHE_HOME/finbr`; `FINBR_CACHE_DIR` sobrescreve).
-- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs na B3 1 dia; documentos de FIIs já baixados não expiram.
+- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira; ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram.
 - Vale também para o uso como biblioteca (`sgs.get`, `cotahist.get`, `cotahist.get_ano`).
 
 ## Exemplos
@@ -203,6 +205,20 @@ finbr fii HGLG11,KNCR11 precos --since -1y
 `indicadores` e `balanco` vêm do informe mensal da CVM; `resultados`, `ativos`, `imoveis` e `inquilinos`, do informe trimestral. São os números que o administrador entregou, em reais, com percentuais em fração (`0.0071` = 0,71%). `balanco`, `ativos`, `imoveis` e `inquilinos` mostram só a última data; com `--ano-inicio` e `--ano-fim` trazem o histórico. `dy_patrimonial` é sobre o valor patrimonial da cota, não sobre o preço em bolsa. A CVM não divulga o nome dos inquilinos, só o setor, e imóveis que estão dentro de SPEs podem aparecer apenas em `ativos`.
 
 Em `resultados`, `contabil` segue a competência e `financeiro` o caixa, que é a base da distribuição. As linhas a partir de "Resultado líquido acumulado no trimestre/semestre" acumulam o semestre no 2º e no 4º trimestre; as demais são só do trimestre.
+
+### BDRs
+
+```bash
+finbr bdr AAPL34                         # nome, tipo, ISIN, banco depositário e liquidez
+finbr bdr AAPL34 -f json
+finbr bdr AAPL34,MSFT34 precos --since -1y
+```
+
+O cadastro vem da lista de BDRs da B3 e a liquidez, dos arquivos diários do COTAHIST nos últimos 21 pregões. `volume_medio` (em reais) e `negocios_medio` são por pregão e contam também os dias sem negócio; `pregoes_com_negocio` mostra em quantos deles o BDR negociou. O primeiro uso do dia baixa os pregões que faltam (~400 KB cada).
+
+`spread_fechamento_mediano` e `spread_fechamento_maximo` comparam as melhores ofertas de compra e venda **no fechamento** de cada pregão, em fração do preço (`0.004` = 0,4%). Não são a média do dia: durante o pregão, com a bolsa de origem aberta, o spread pode ser bem diferente.
+
+A paridade com a ação no exterior não está incluída, porque a B3 não publica a proporção de cada BDR em uma fonte aberta confiável.
 
 `relatorio` baixa o documento do FNET (o sistema de documentos de fundos da B3 e da CVM) e devolve o texto, sem precisar abrir o PDF. Sem opções, traz o relatório gerencial mais recente; `--tipo` escolhe outro tipo (`"informe trimestral"`, `"demonstrações financeiras"`, assembleia...) e `--id` um documento específico da lista de `documentos`. Gráficos e imagens não viram texto, e PDFs escaneados saem vazios. Com `-f json`, o texto vem separado por página.
 
@@ -300,7 +316,7 @@ finbr.ipca()                             # pd.DataFrame
 
 from finbr import sgs, dias_uteis
 from finbr.b3 import di1, indices, cotahist, plantao_noticias
-from finbr import cvm, fii, fundamentus
+from finbr import bdr, cvm, fii, fundamentus
 
 sgs.get(12, data_inicio='2024-01-01')
 finbr.correcao.acumulado('ipca')         # IPCA 12 meses
@@ -313,6 +329,8 @@ cvm.documentos('BBSE3', tipo='release')  # documentos com link do PDF
 fii.indicadores('HGLG11')                # histórico mensal do FII
 fii.ativos('KNCR11')                     # carteira do último trimestre
 fii.relatorio('HGLG11')['paginas']       # texto do último relatório gerencial
+bdr.info('AAPL34')                      # cadastro e liquidez do BDR
+bdr.liquidez('AAPL34', pregoes=63)       # liquidez em outro período
 di1.taxa('DI1F26', preco_unitario=95000)
 dias_uteis.proximo()
 ```
