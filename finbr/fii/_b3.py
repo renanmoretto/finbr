@@ -1,51 +1,18 @@
 from __future__ import annotations
 
-import base64
 import json
 import logging
+from functools import partial
 
-import requests
+from .. import _cache, _listados
 
-from .. import _cache
-from .._http import USER_AGENT
-
-_URL = 'https://sistemaswebb3-listados.b3.com.br/fundsListedProxy/Search'
-_POR_PAGINA = 120
+_get = partial(_listados.get, 'fundsListedProxy/Search')
 
 logger = logging.getLogger(__name__)
 
 
-def _get(metodo: str, parametros: dict) -> dict:
-    codificado = base64.b64encode(json.dumps(parametros).encode()).decode()
-    logger.debug('b3: %s %s', metodo, parametros)
-    response = requests.get(
-        f'{_URL}/{metodo}/{codificado}', headers={'User-Agent': USER_AGENT}, timeout=60
-    )
-    response.raise_for_status()
-    if not response.content:
-        raise requests.RequestException(f'b3: {metodo} devolveu resposta vazia')
-    return response.json()
-
-
 def _baixar_lista() -> bytes:
-    fundos: list[dict] = []
-    pagina, total = 1, 1
-    while pagina <= total:
-        dados = _get(
-            'GetListFunds',
-            {
-                'language': 'pt-br',
-                'typeFund': 'FII',
-                'pageNumber': pagina,
-                'pageSize': _POR_PAGINA,
-            },
-        )
-        fundos += dados['results']
-        total = dados['page']['totalPages']
-        pagina += 1
-    if not fundos:
-        raise requests.RequestException('b3: lista de FIIs vazia')
-    logger.info('b3: %d FIIs listados', len(fundos))
+    fundos = _listados.paginado(_get, 'GetListFunds', {'language': 'pt-br', 'typeFund': 'FII'})
     return json.dumps(fundos).encode()
 
 
