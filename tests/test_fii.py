@@ -1,13 +1,15 @@
 import datetime
+import io
 import json
 import unittest
 from unittest import mock
 
 import pandas as pd
 import requests
+from pypdf import PdfWriter
 
 from finbr import fii
-from finbr.fii import _b3, _contas, _cvm
+from finbr.fii import _b3, _contas, _cvm, _texto
 
 CNPJ = '11.728.688/0001-47'
 OUTRO = '00.000.000/0001-00'
@@ -313,3 +315,37 @@ class TestProventos(unittest.TestCase):
                 df = fii.proventos('hglg11')
             assert df.columns.tolist() == fii.COLUNAS_PROVENTOS
             assert df['ticker'].tolist() == ['HGLG11'] * len(linhas)
+
+
+class TestTexto(unittest.TestCase):
+    def _pdf(self, senha=None):
+        escritor = PdfWriter()
+        escritor.add_blank_page(100, 100)
+        escritor.add_blank_page(100, 100)
+        if senha is not None:
+            escritor.encrypt(senha, 'dono', algorithm='AES-256')
+        saida = io.BytesIO()
+        escritor.write(saida)
+        return saida.getvalue()
+
+    def test_html(self):
+        html = """<html><head><title>x</title><style>y</style></head><body><h2>Informe</h2>
+            <table><tr><td>1</td><td>Ativo
+              total</td><td>10,00</td></tr>
+            <tr><td>Galpão<br>Rua A</td><td><table><tr><td>Logística</td></tr>
+            <tr><td>Varejo</td></tr></table></td><td> </td></tr></table>
+            <script>z</script></body></html>"""
+        assert _texto.paginas(html.encode()) == [
+            'Informe\n1 | Ativo total | 10,00\nGalpão; Rua A | Logística; Varejo'
+        ]
+
+    def test_pdf(self):
+        assert _texto.paginas(self._pdf()) == ['', '']
+        assert _texto.paginas(self._pdf(senha='')) == ['', '']
+        for conteudo in (self._pdf(senha='abc'), b'%PDF-1.7 quebrado'):
+            with self.assertRaisesRegex(ValueError, 'não foi possível ler o PDF'):
+                _texto.paginas(conteudo)
+
+    def test_formato_desconhecido(self):
+        with self.assertRaisesRegex(ValueError, 'não suportado'):
+            _texto.paginas(b'PK\x03\x04')
