@@ -225,6 +225,8 @@ def resultados_trimestrais(ticker: str) -> list[dict]:
 
     soup = BeautifulSoup(response.text, 'html.parser')
     tables = soup.find_all('table')
+    if not tables:
+        raise ValueError(f'{ticker} sem resultados trimestrais no Fundamentus; confira o ticker')
     table = tables[0]
 
     data = []
@@ -256,6 +258,8 @@ def apresentacoes(ticker: str) -> list[dict]:
 
     soup = BeautifulSoup(response.text, 'html.parser')
     tables = soup.find_all('table')
+    if not tables:
+        raise ValueError(f'{ticker} sem apresentações no Fundamentus; confira o ticker')
     table = tables[0]
 
     data = []

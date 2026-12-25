@@ -46,6 +46,13 @@ class TestRequest(unittest.TestCase):
         assert m.call_count == 1
 
 
+class TestTickerDesconhecido(unittest.TestCase):
+    def test_links_sem_tabela(self):
+        for funcao in (fundamentus.resultados_trimestrais, fundamentus.apresentacoes):
+            with _pagina('<p>nada</p>'), self.assertRaisesRegex(ValueError, 'ZZZZ3 sem'):
+                funcao('ZZZZ3')
+
+
 class TestDetalhes(unittest.TestCase):
     def _linha(self, label, valor):
         return (
