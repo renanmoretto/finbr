@@ -18,10 +18,13 @@ from . import (
     _screener,
     _tesouro,
 )
+from ._json import GrupoRaiz
 
 app = typer.Typer(
     name='finbr',
-    help='finbr — dados do mercado financeiro brasileiro no terminal.',
+    cls=GrupoRaiz,
+    help='finbr — dados do mercado financeiro brasileiro no terminal. '
+    'Todo comando aceita --json (o mesmo que -f json).',
     no_args_is_help=True,
     add_completion=False,
     rich_markup_mode='rich',
