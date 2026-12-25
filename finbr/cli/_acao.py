@@ -3,7 +3,7 @@
 O ticker é passado uma única vez no nível do grupo e propagado aos subcomandos
 via `ctx.obj`. Isso permite a UX natural: `finbr acao PETR4 dividendos`.
 
-Vários tickers vão separados por vírgula (`finbr acao PETR4,VALE3 precos`): o grupo
+Vários tickers vão separados por vírgula (`finbr acao PETR4,VALE3 dividendos`): o grupo
 não aceita lista separada por espaço porque o token seguinte é o verbo.
 """
 
@@ -12,16 +12,16 @@ from __future__ import annotations
 import logging
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import pandas as pd
 import typer
 
 from .. import _yf, cvm, fundamentus
 from ._dates import parse_date
-from ._erros import erro_de_uso
 from ._grupo import grupo_com_verbo_padrao
-from ._output import Format, emit
+from ._output import Format, _resolve_format, console, emit
+from ._varios import Coleta, coletar
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,10 @@ def _parse_tickers(valores: list[str]) -> list[str]:
 
 
 def tabela_precos(df: pd.DataFrame, tickers: list[str], campo: str = 'Close') -> pd.DataFrame:
-    """Achata o retorno do Yahoo: OHLCV para um ticker, um campo por ticker para vários."""
+    """Achata o retorno do Yahoo: OHLCV para um ticker, um campo por ticker para vários.
+
+    Com vários, os tickers sem preço ficam de fora.
+    """
     if df.empty:
         raise typer.BadParameter(f'sem preços para: {", ".join(tickers)}')
 
@@ -50,21 +53,69 @@ def tabela_precos(df: pd.DataFrame, tickers: list[str], campo: str = 'Close') ->
         if escolhido is None:
             raise typer.BadParameter(f'campo inválido: {campo!r}. Disponíveis: {", ".join(campos)}')
         out = df[escolhido]
-        sem_dados = [t for t in tickers if t not in out.columns or out[t].isna().all()]
-        if sem_dados:
-            raise typer.BadParameter(f'sem preços para: {", ".join(sem_dados)}')
-        out = out[tickers]
+        com_dados = [t for t in tickers if t in out.columns and out[t].notna().any()]
+        if not com_dados:
+            raise typer.BadParameter(f'sem preços para: {", ".join(tickers)}')
+        out = out[com_dados]
 
     out = out.copy()
     out.columns.name = None
     return out
 
 
+def _nomes(tickers: list[str]) -> str:
+    return ', '.join(tickers) if len(tickers) <= 5 else f'{len(tickers)} tickers'
+
+
+def _junta(dados: dict[str, Any]) -> Any:
+    """Empilha os resultados de vários tickers, com a coluna `ticker` na frente."""
+    if all(isinstance(d, pd.DataFrame) for d in dados.values()):
+        frames = [d for d in dados.values() if not d.empty]
+        return pd.concat(frames, ignore_index=True) if frames else next(iter(dados.values()))
+    return [{'ticker': t, **linha} for t, linhas in dados.items() for linha in linhas]
+
+
+def _emite_por_ticker(
+    tickers: list[str],
+    busca: Callable[[str], Any],
+    fmt: Format,
+    output: Optional[Path],
+    titulo: str,
+) -> None:
+    coleta = coletar(tickers, busca)
+    if coleta.dados:
+        data = _junta(coleta.dados) if len(tickers) > 1 else coleta.dados[tickers[0]]
+        emit(data, fmt=fmt, output=output, title=f'{_nomes(tickers)} — {titulo}')
+    coleta.encerrar()
+
+
+def _emite_info(tickers: list[str], fmt: Format, output: Optional[Path], titulo: str) -> None:
+    coleta = coletar(tickers, fundamentus.detalhes)
+    dados = coleta.dados
+    formato = _resolve_format(fmt, output)
+    if len(tickers) == 1 and dados and formato != Format.parquet:
+        emit(dados[tickers[0]], fmt=fmt, output=output, title=f'{tickers[0]} — {titulo}')
+    elif dados and formato == Format.json:
+        emit(list(dados.values()), fmt=fmt, output=output)
+    elif dados and formato != Format.table:
+        emit(pd.DataFrame(list(dados.values())).replace({'-': None}), fmt=fmt, output=output)
+    elif dados:
+        campos = list(dict.fromkeys(c for d in dados.values() for c in d))
+        obtidos = list(dados)
+        por_tabela = max(1, (console.width - 26) // 18)
+        for i in range(0, len(obtidos), por_tabela):
+            bloco = obtidos[i : i + por_tabela]
+            linhas = [{'campo': c, **{t: dados[t].get(c) for t in bloco}} for c in campos]
+            emit(pd.DataFrame(linhas, dtype=object), fmt=Format.table, title=titulo)
+    coleta.encerrar()
+
+
 @app.callback(invoke_without_command=True)
 def _root(
     ctx: typer.Context,
     ticker: Optional[str] = typer.Argument(
-        None, help='Ticker da ação, ex. PETR4. Vários separados por vírgula: PETR4,VALE3.'
+        None,
+        help='Ticker da ação, ex. PETR4. Vários separados por vírgula, em qualquer verbo: PETR4,VALE3.',
     ),
     fmt: Format = typer.Option(Format.auto, '--format', '-f', help='Formato de saída.'),
     output: Optional[Path] = typer.Option(None, '--output', '-o', help='Salvar em arquivo.'),
@@ -82,13 +133,7 @@ def _root(
     ctx.obj = {'tickers': tickers, 'fmt': fmt, 'output': output}
 
     if ctx.invoked_subcommand is None:
-        if len(tickers) > 1:
-            raise typer.BadParameter(
-                'sem verbo, `finbr acao` aceita um ticker só; vários tickers valem para `precos`'
-            )
-        with erro_de_uso():
-            data = fundamentus.detalhes(tickers[0])
-        emit(data, fmt=fmt, output=output, title=f'{tickers[0]} — resumo')
+        _emite_info(tickers, fmt, output, 'resumo')
 
 
 def _resolve_multi(
@@ -120,16 +165,17 @@ def _resolve(
     return tickers[0], final_fmt, final_out
 
 
-@app.command(help='Detalhes / dados gerais da empresa.')
+@app.command(
+    help='Detalhes / dados gerais da empresa. '
+    'Para múltiplos de muitas ações, `finbr screener` usa uma requisição só.'
+)
 def info(
     ctx: typer.Context,
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    with erro_de_uso():
-        data = fundamentus.detalhes(ticker)
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — info')
+    tickers, fmt, output = _resolve_multi(ctx, fmt, output)
+    _emite_info(tickers, fmt, output, 'info')
 
 
 @app.command(help='Dividendos pagos.')
@@ -138,12 +184,16 @@ def dividendos(
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = fundamentus.proventos(ticker)
-    if not data:
-        dica = f'; se for um FII, use `finbr fii {ticker} proventos`' if ticker[-2:] == '11' else ''
-        logger.warning('sem dividendos no Fundamentus para %s%s', ticker, dica)
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — dividendos')
+    def busca(ticker: str) -> list[dict]:
+        data = fundamentus.proventos(ticker)
+        if not data:
+            fii = ticker[-2:] == '11'
+            dica = f'; se for um FII, use `finbr fii {ticker} proventos`' if fii else ''
+            logger.warning('sem dividendos no Fundamentus para %s%s', ticker, dica)
+        return data
+
+    tickers, fmt, output = _resolve_multi(ctx, fmt, output)
+    _emite_por_ticker(tickers, busca, fmt, output, 'dividendos')
 
 
 class Periodo(str, Enum):
@@ -163,8 +213,7 @@ def _demonstracao(
     fmt: Format,
     output: Optional[Path],
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    with erro_de_uso():
+    def busca(ticker: str) -> pd.DataFrame:
         data = cvm.demonstracao(
             ticker,
             tipo,  # type: ignore[arg-type]
@@ -174,9 +223,12 @@ def _demonstracao(
             consolidado=not individual,
             completo=completo,
         )
-    if data.empty:
-        raise typer.BadParameter(f'sem {titulo} na CVM para {ticker} no período pedido')
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — {titulo} ({periodo.value}, CVM)')
+        if data.empty:
+            raise ValueError(f'sem {titulo} na CVM para {ticker} no período pedido')
+        return data
+
+    tickers, fmt, output = _resolve_multi(ctx, fmt, output)
+    _emite_por_ticker(tickers, busca, fmt, output, f'{titulo} ({periodo.value}, CVM)')
 
 
 _PERIODO = typer.Option(
@@ -266,12 +318,14 @@ def capital(
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    with erro_de_uso():
+    def busca(ticker: str) -> pd.DataFrame:
         data = cvm.capital(ticker, ano_inicio, ano_fim)
-    if data.empty:
-        raise typer.BadParameter(f'sem número de ações na CVM para {ticker} no período pedido')
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — número de ações (CVM)')
+        if data.empty:
+            raise ValueError(f'sem número de ações na CVM para {ticker} no período pedido')
+        return data
+
+    tickers, fmt, output = _resolve_multi(ctx, fmt, output)
+    _emite_por_ticker(tickers, busca, fmt, output, 'número de ações (CVM)')
 
 
 @app.command(
@@ -294,14 +348,18 @@ def documentos(
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
+    tickers, fmt, output = _resolve_multi(ctx, fmt, output)
     inicio, fim = parse_date(since), parse_date(until)
-    with erro_de_uso():
-        data = cvm.documentos(ticker, inicio, fim, tipo)
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — documentos (CVM)')
+    _emite_por_ticker(
+        tickers,
+        lambda ticker: cvm.documentos(ticker, inicio, fim, tipo),
+        fmt,
+        output,
+        'documentos (CVM)',
+    )
 
 
-@app.command(help='Histórico de preços (Yahoo Finance). Aceita vários tickers: PETR4,VALE3.')
+@app.command(help='Histórico de preços (Yahoo Finance). Com vários tickers, um por coluna.')
 def precos(
     ctx: typer.Context,
     since: Optional[str] = typer.Option(None, '--since', help='Data inicial.'),
@@ -325,12 +383,13 @@ def precos(
         data_fim=fim,
     )
     logger.debug('precos: %d linhas para %s', len(df), tickers)
-    emit(
-        tabela_precos(df, tickers, campo),
-        fmt=fmt,
-        output=output,
-        title=f'{", ".join(tickers)} — preços',
-    )
+    tabela = tabela_precos(df, tickers, campo)
+    emit(tabela, fmt=fmt, output=output, title=f'{_nomes(tickers)} — preços')
+    if len(tickers) > 1:
+        sem_precos = {
+            t: f'sem preços no Yahoo para {t}' for t in tickers if t not in tabela.columns
+        }
+        Coleta(dados={t: tabela[t] for t in tabela.columns}, erros=sem_precos).encerrar()
 
 
 @app.command(help='Resultados trimestrais (links CVM).')
@@ -339,9 +398,10 @@ def trimestrais(
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = fundamentus.resultados_trimestrais(ticker)
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — resultados trimestrais')
+    tickers, fmt, output = _resolve_multi(ctx, fmt, output)
+    _emite_por_ticker(
+        tickers, fundamentus.resultados_trimestrais, fmt, output, 'resultados trimestrais'
+    )
 
 
 @app.command(help='Apresentações ao investidor (links).')
@@ -350,6 +410,5 @@ def apresentacoes(
     fmt: Format = typer.Option(Format.auto, '--format', '-f'),
     output: Optional[Path] = typer.Option(None, '--output', '-o'),
 ) -> None:
-    ticker, fmt, output = _resolve(ctx, fmt, output)
-    data = fundamentus.apresentacoes(ticker)
-    emit(data, fmt=fmt, output=output, title=f'{ticker} — apresentações')
+    tickers, fmt, output = _resolve_multi(ctx, fmt, output)
+    _emite_por_ticker(tickers, fundamentus.apresentacoes, fmt, output, 'apresentações')

@@ -1,13 +1,18 @@
 import datetime
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import pandas as pd
+import polars as pl
+import requests
 import typer
 from typer.testing import CliRunner
 
 from finbr import cvm
+from finbr._http import LimiteDeRequisicoes
 from finbr.cli import app
 from finbr.cli._acao import _parse_tickers, tabela_precos
 
@@ -52,10 +57,15 @@ class TestTabelaPrecos(unittest.TestCase):
             tabela_precos(frame, ['PETR4', 'VALE3'], campo='xyz')
         with self.assertRaises(typer.BadParameter):
             tabela_precos(frame.iloc[0:0], ['PETR4', 'VALE3'])
-        frame[('Close', 'VALE3')] = float('nan')
+        frame['Close'] = float('nan')
         with self.assertRaises(typer.BadParameter) as ctx:
             tabela_precos(frame, ['PETR4', 'VALE3'])
         assert 'VALE3' in str(ctx.exception)
+
+    def test_ticker_sem_precos_fica_de_fora(self):
+        frame = _yf_frame(['PETR4', 'VALE3'])
+        frame[('Close', 'VALE3')] = float('nan')
+        assert tabela_precos(frame, ['PETR4', 'VALE3']).columns.tolist() == ['PETR4']
 
 
 class TestAcaoCli(unittest.TestCase):
@@ -86,15 +96,15 @@ class TestAcaoCli(unittest.TestCase):
         primeiro = json.loads(r.output)[0]
         assert primeiro == {'Date': '2024-01-02T00:00:00', 'PETR4': 0.0, 'VALE3': 1.0}
 
-    def test_varios_sem_verbo_rejeita(self):
-        r = self.runner.invoke(app, ['acao', 'AAAA3,CCCC3'])
-        assert r.exit_code == 2
-        assert 'um ticker' in r.output
-
-    def test_verbo_de_um_ticker_rejeita_varios(self):
-        r = self.runner.invoke(app, ['acao', 'AAAA3,CCCC3', 'dividendos'])
-        assert r.exit_code == 2
-        assert 'um ticker' in r.output
+    def test_precos_parcial_avisa_e_sai_com_erro(self):
+        frame = _yf_frame(['PETR4', 'ZZZZ3'])
+        frame[('Close', 'ZZZZ3')] = float('nan')
+        with mock.patch('finbr._yf.precos', return_value=frame):
+            r = self.runner.invoke(app, ['acao', 'PETR4,ZZZZ3', 'precos', '-f', 'csv'])
+        assert r.exit_code == 1
+        assert r.stdout.splitlines()[0] == 'Date,PETR4'
+        assert '1 de 2 tickers obtidos' in r.stderr
+        assert 'sem preços no Yahoo para ZZZZ3' in r.stderr
 
     def test_um_ticker_sem_verbo_continua_resumo(self):
         with mock.patch('finbr.fundamentus.detalhes', return_value={'nome': 'X'}) as m:
@@ -221,3 +231,145 @@ class TestAcaoCli(unittest.TestCase):
                     r = self.runner.invoke(app, ['acao', ticker, 'dividendos', '-f', 'json'])
             assert r.exit_code == 0
             assert ('finbr fii HGLG11 proventos' in logs.output[0]) == dica
+
+
+class TestVariosTickers(unittest.TestCase):
+    def _run(self, *args):
+        return CliRunner().invoke(app, ['acao', *args])
+
+    def _detalhes(self, falhas: dict | None = None):
+        def busca(ticker):
+            if falhas and ticker in falhas:
+                raise falhas[ticker]
+            return {'papel': ticker, 'p_l': 5.0, f'so_{ticker.lower()}': 'x'}
+
+        return mock.patch('finbr.fundamentus.detalhes', side_effect=busca)
+
+    def test_info_e_atalho_devolvem_lista(self):
+        for args in (['-f', 'json'], ['info', '-f', 'json']):
+            with self._detalhes():
+                r = self._run('aaaa3,cccc3', *args)
+            assert r.exit_code == 0, r.output
+            assert [d['papel'] for d in json.loads(r.stdout)] == ['AAAA3', 'CCCC3']
+
+    def test_info_csv_uma_linha_por_ticker(self):
+        with self._detalhes():
+            r = self._run('AAAA3,CCCC3', 'info', '-f', 'csv')
+        assert r.stdout.splitlines() == [
+            'papel,p_l,so_aaaa3,so_cccc3',
+            'AAAA3,5.0,x,',
+            'CCCC3,5.0,,x',
+        ]
+
+    def test_info_parquet_com_campo_ausente(self):
+        respostas = {
+            'AAAA3': {'papel': 'AAAA3', 'p_ebit': 4.0},
+            'BBBB3': {'papel': 'BBBB3', 'p_ebit': '-'},
+        }
+        for tickers, esperado in (('AAAA3', [4.0]), ('BBBB3,AAAA3', [None, 4.0])):
+            with (
+                tempfile.TemporaryDirectory() as pasta,
+                mock.patch('finbr.fundamentus.detalhes', side_effect=respostas.get),
+            ):
+                arquivo = Path(pasta) / 'x.parquet'
+                r = self._run(tickers, 'info', '-o', str(arquivo))
+                assert r.exit_code == 0, r.output
+                assert pl.read_parquet(arquivo)['p_ebit'].to_list() == esperado
+
+    def test_info_tabela_em_blocos(self):
+        with self._detalhes(), mock.patch('finbr.cli._acao.console', mock.Mock(width=62)):
+            r = self._run('AAAA3,CCCC3,DDDD3', '-f', 'table')
+        assert r.exit_code == 0, r.output
+        assert r.stdout.count('campo') == 2
+        assert 'AAAA3 ┃ CCCC3' in r.stdout
+
+    def test_ticker_invalido_nao_derruba_os_demais(self):
+        with self._detalhes({'ZZZZ3': ValueError('ZZZZ3 não encontrado')}):
+            r = self._run('AAAA3,ZZZZ3,CCCC3', '-f', 'json')
+        assert r.exit_code == 1
+        assert [d['papel'] for d in json.loads(r.stdout)] == ['AAAA3', 'CCCC3']
+        assert '2 de 3 tickers obtidos; a saída está incompleta' in r.stderr
+        assert 'falharam (1): ZZZZ3' in r.stderr
+        assert 'ZZZZ3 não encontrado' in r.stderr
+
+    def test_erro_inesperado_em_um_ticker_e_relatado(self):
+        with self._detalhes({'CCCC3': AttributeError('layout')}):
+            r = self._run('AAAA3,CCCC3', '-f', 'json')
+        assert r.exit_code == 1
+        assert len(json.loads(r.stdout)) == 1
+        assert 'CCCC3: AttributeError: layout' in r.stderr
+
+    def test_limite_para_e_lista_os_que_faltam(self):
+        with self._detalhes({'CCCC3': LimiteDeRequisicoes('limite de requisições')}) as m:
+            r = self._run('AAAA3,CCCC3,DDDD3', '-f', 'json')
+        assert r.exit_code == 1
+        assert m.call_count == 2
+        assert [d['papel'] for d in json.loads(r.stdout)] == ['AAAA3']
+        assert 'busca interrompida em CCCC3: limite de requisições' in r.stderr
+        assert 'faltam (2): CCCC3,DDDD3' in r.stderr
+        assert 'lotes menores' in r.stderr
+
+    def test_limite_sem_nada_obtido(self):
+        erro = LimiteDeRequisicoes('limite de requisições')
+        for tickers, lotes in (('AAAA3', False), ('AAAA3,CCCC3', True)):
+            with self._detalhes({'AAAA3': erro}):
+                r = self._run(tickers, '-f', 'json')
+            assert r.exit_code == 1
+            assert r.stdout == ''
+            assert 'espere cerca de 1 minuto' in r.stderr
+            assert ('lotes menores' in r.stderr) == lotes
+
+    def test_falha_de_rede_nao_vira_limite(self):
+        with self._detalhes({'CCCC3': requests.ConnectionError('sem rede')}):
+            r = self._run('AAAA3,CCCC3', '-f', 'json')
+        assert r.exit_code == 1
+        assert 'sem rede' in r.stderr and 'faltam (1): CCCC3' in r.stderr
+        assert 'lotes menores' not in r.stderr
+
+    def test_todos_invalidos(self):
+        with self._detalhes({t: ValueError(f'{t} ruim') for t in ('AAAA3', 'CCCC3')}):
+            r = self._run('AAAA3,CCCC3', '-f', 'json')
+        assert r.exit_code == 2
+        assert r.stdout == ''
+        assert 'AAAA3 ruim' in r.stderr and 'CCCC3 ruim' in r.stderr
+
+    def test_mesmo_motivo_aparece_uma_vez(self):
+        erro = ValueError('tipo de documento inválido')
+        with mock.patch('finbr.cvm.documentos', side_effect=erro):
+            r = self._run('AAAA3,CCCC3', 'documentos', '--tipo', 'xyz')
+        assert r.exit_code == 2
+        assert r.stderr.count('tipo de documento inválido') == 1
+
+    def test_listas_ganham_coluna_ticker(self):
+        alvos = {
+            'dividendos': 'proventos',
+            'trimestrais': 'resultados_trimestrais',
+            'apresentacoes': 'apresentacoes',
+        }
+        for verbo, funcao in alvos.items():
+            with mock.patch(f'finbr.fundamentus.{funcao}', return_value=[{'data': '2026-01-02'}]):
+                varios = self._run('AAAA3,CCCC3', verbo, '-f', 'json')
+                um = self._run('AAAA3', verbo, '-f', 'json')
+            assert json.loads(varios.stdout) == [
+                {'ticker': 'AAAA3', 'data': '2026-01-02'},
+                {'ticker': 'CCCC3', 'data': '2026-01-02'},
+            ]
+            assert json.loads(um.stdout) == [{'data': '2026-01-02'}]
+
+    def test_cvm_empilha(self):
+        alvos = {
+            'resultados': ('demonstracao', cvm.COLUNAS),
+            'balanco': ('demonstracao', cvm.COLUNAS),
+            'fluxo': ('demonstracao', cvm.COLUNAS),
+            'capital': ('capital', cvm.COLUNAS_CAPITAL),
+            'documentos': ('documentos', cvm.COLUNAS_DOCUMENTOS),
+        }
+        for verbo, (funcao, colunas) in alvos.items():
+
+            def busca(ticker, *args, **kwargs):
+                return pd.DataFrame([[ticker] + ['1'] * (len(colunas) - 1)], columns=colunas)
+
+            with mock.patch(f'finbr.cvm.{funcao}', side_effect=busca):
+                r = self._run('AAAA3,CCCC3', verbo, '-f', 'json')
+            assert r.exit_code == 0, r.output
+            assert [d['ticker'] for d in json.loads(r.stdout)] == ['AAAA3', 'CCCC3'], verbo
