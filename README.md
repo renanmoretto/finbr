@@ -1,6 +1,6 @@
 # finbr
 
-**CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), BDRs, títulos públicos (Tesouro Direto), demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
+**CLI para dados do mercado financeiro brasileiro.** Ações da B3, fundos imobiliários (FIIs), fundos de investimento, BDRs, títulos públicos (Tesouro Direto), demonstrações da CVM, índices, qualquer série do Banco Central (SGS), DI1, COTAHIST e notícias da B3 — direto do terminal. Sem API key, sem cadastro, com saída JSON/CSV para scripts e agentes de IA (Grok Bot, Muse, Dots, Claude Duet e outros).
 
 ```bash
 $ finbr macro cdi
@@ -80,6 +80,8 @@ Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro e
 | O que diz o último relatório gerencial do HGLG11? | `finbr fii HGLG11 relatorio` |
 | Quais CRIs o KNCR11 tem na carteira? (CVM) | `finbr fii KNCR11 ativos -f json` |
 | Vacância e área dos imóveis do HGLG11 (CVM) | `finbr fii HGLG11 imoveis -f json` |
+| Qual o patrimônio e o retorno do Dynamo Cougar? (CVM) | `finbr fundo 73232530000139 -f json` |
+| O que o Dynamo Cougar tem na carteira? (CVM) | `finbr fundo 73232530000139 carteira --abrir -f json` |
 | O BDR da SAP tem liquidez? (B3) | `finbr bdr SAPP34 -f json` |
 | Quanto paga o Tesouro IPCA+ 2035? | `finbr tesouro titulos --titulo ipca --vencimento 2035 -f json` |
 | Como a taxa do Tesouro Prefixado 2032 variou no último ano? | `finbr tesouro historico prefixado 2032 --since -1y -f csv` |
@@ -93,6 +95,8 @@ Para usar, mande o link deste repositório para o seu agente e peça para ele us
 ```
 finbr acao <ticker> [verbo]   — info, dividendos, resultados, balanco, fluxo, capital, documentos, precos, ...
 finbr fii <ticker> [verbo]    — info, indicadores, balanco, resultados, ativos, imoveis, inquilinos, proventos, documentos, relatorio, precos
+finbr fundo <cnpj> [verbo]    — info, rentabilidade, cotas, carteira
+finbr fundo buscar <nome>     — acha o CNPJ de um fundo de investimento
 finbr bdr <ticker> [verbo]    — info (cadastro e liquidez), precos
 finbr indice <nome> [verbo]   — precos, composicao
 finbr macro <verbo>           — cdi, selic, ipca, acumulado, corrigir, serie, buscar, info
@@ -151,7 +155,7 @@ finbr dus delta today -n -5
 
 ## Cache
 
-Downloads de COTAHIST, séries do SGS, arquivos da CVM, documentos de FIIs, cadastro de BDRs e dados de títulos públicos ficam em cache em disco, então repetir um comando é instantâneo.
+Downloads de COTAHIST, séries do SGS, arquivos da CVM, documentos de FIIs, dados de fundos de investimento, cadastro de BDRs e dados de títulos públicos ficam em cache em disco, então repetir um comando é instantâneo.
 
 ```bash
 finbr cache info                         # onde está e quanto ocupa
@@ -160,7 +164,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ```
 
 - Diretório: `~/.cache/finbr` (ou `$XDG_CACHE_HOME/finbr`; `FINBR_CACHE_DIR` sobrescreve).
-- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira (o que foi baixado antes do fechamento é baixado de novo); ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de companhias, FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram; títulos públicos 3h, e meses encerrados de `negociacoes` não expiram.
+- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira (o que foi baixado antes do fechamento é baixado de novo); ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de companhias, FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram; fundos de investimento 6h (mês corrente e anterior), 1 dia (cadastro e carteiras do último ano), 7 dias (cotas do último ano) ou 90 dias (meses mais antigos); títulos públicos 3h, e meses encerrados de `negociacoes` não expiram.
 - Vale também para o uso como biblioteca (`sgs.get`, `cotahist.get`, `cotahist.get_ano`).
 
 ## Exemplos
@@ -229,6 +233,28 @@ finbr fii HGLG11,KNCR11 precos --since -1y
 Em `resultados`, `contabil` segue a competência e `financeiro` o caixa, que é a base da distribuição. As linhas a partir de "Resultado líquido acumulado no trimestre/semestre" acumulam o semestre no 2º e no 4º trimestre; as demais são só do trimestre.
 
 `relatorio` baixa o documento do FNET (o sistema de documentos de fundos da B3 e da CVM) e devolve o texto, sem precisar abrir o PDF. Sem opções, traz o relatório gerencial mais recente; `--tipo` escolhe outro tipo (`"informe trimestral"`, `"demonstrações financeiras"`, assembleia...) e `--id` um documento específico da lista de `documentos`. Gráficos e imagens não viram texto, e PDFs escaneados saem vazios. Com `-f json`, o texto vem separado por página.
+
+### Fundos de investimento
+
+```bash
+finbr fundo buscar dynamo cougar         # fundos com essas palavras no nome, com CNPJ e patrimônio
+finbr fundo 73232530000139               # patrimônio, cota, cotistas, gestor e retornos ao lado do CDI
+finbr fundo 73232530000139 rentabilidade # mês a mês, últimos 12 meses
+finbr fundo 73232530000139 rentabilidade --since 2024-01 --until 2025-12
+finbr fundo 73232530000139 cotas         # cota, patrimônio, captação e resgate por dia (30 dias)
+finbr fundo 73232530000139 carteira      # carteira mais recente já aberta
+finbr fundo 73232530000139 carteira --abrir      # com as posições dos fundos em que ele investe
+finbr fundo 73232530000139 carteira --mes 2025-12
+```
+
+São os dados abertos da CVM para fundos de ações, multimercado, renda fixa e cambiais. FIDCs e FIPs ainda não entram; fundos imobiliários ficam em `finbr fii`. No lugar do CNPJ vale um nome, entre aspas, desde que só um fundo o tenha; se vários servirem, o comando lista cada um com o CNPJ.
+
+- **Atraso:** a cota sai um ou dois dias úteis depois. A coluna `data` diz de quando é o número.
+- **Carteira oculta:** o gestor pode esconder posições por até 180 dias. Sem `--mes`, `carteira` traz o mês mais recente já aberto e avisa até quando o mais novo fica oculto; com `--mes`, as posições escondidas aparecem só somadas por tipo.
+- **`--abrir`:** troca as cotas de outros fundos pelas posições deles, na proporção investida. Serve para fundos que aplicam tudo em um master. Passivos aparecem com valor negativo.
+- **Retornos:** vêm da variação da cota, em fração (`0.0768` = 7,68%), sem somar amortizações nem rendimentos pagos.
+- **Subclasses:** fundos com várias têm uma cota para cada; escolha com `--subclasse`, pelo ID ou por parte do nome.
+- **Tamanho:** a CVM publica um arquivo por mês com todos os fundos, de cerca de 10 MB (cotas) ou 20 MB (carteiras). `rentabilidade` baixa 13 deles na primeira vez, uns 130 MB; depois ficam em cache e servem para qualquer fundo. As cotas começam em 2000 e as carteiras em 2005.
 
 ### BDRs
 
@@ -360,7 +386,7 @@ finbr.ipca()                             # pd.DataFrame
 
 from finbr import sgs, dias_uteis
 from finbr.b3 import di1, indices, cotahist, plantao_noticias
-from finbr import bdr, cvm, fii, fundamentus, tesouro
+from finbr import bdr, cvm, fii, fundamentus, fundo, tesouro
 
 sgs.get(12, data_inicio='2024-01-01')
 finbr.correcao.acumulado('ipca')         # IPCA 12 meses
@@ -373,6 +399,10 @@ cvm.documentos('BBSE3', tipo='release')  # documentos com link do PDF
 fii.indicadores('HGLG11')                # histórico mensal do FII
 fii.ativos('KNCR11')                     # carteira do último trimestre
 fii.relatorio('HGLG11')['paginas']       # texto do último relatório gerencial
+fundo.buscar('dynamo cougar')            # CNPJ e patrimônio dos fundos com esse nome
+fundo.info('73232530000139')             # patrimônio, cota, cotistas e retornos
+fundo.rentabilidade('73232530000139')    # mês a mês, ao lado do CDI
+fundo.carteira('73232530000139', abrir=True)
 bdr.info('AAPL34')                      # cadastro e liquidez do BDR
 bdr.liquidez('AAPL34', pregoes=63)       # liquidez em outro período
 tesouro.titulos('ipca', 2035)            # taxas e preços do Tesouro Direto
