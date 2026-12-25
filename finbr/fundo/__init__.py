@@ -29,6 +29,17 @@ COLUNAS_BUSCA = [
     'patrimonio',
     'data_patrimonio',
 ]
+COLUNAS_COTAS = [
+    'data',
+    'subclasse',
+    'cota',
+    'patrimonio',
+    'captacao',
+    'resgate',
+    'cotistas',
+]
+COLUNAS_RENTABILIDADE = ['data', 'cota', 'retorno', 'cdi', 'acumulado', 'cdi_acumulado']
+
 _CADASTRO = (
     'cnpj',
     'nome',
@@ -44,10 +55,18 @@ _CADASTRO = (
 )
 _CNPJ = re.compile(r'[0-9A-Z]{2}\.?[0-9A-Z]{3}\.?[0-9A-Z]{3}/?[0-9A-Z]{4}-?[0-9]{2}')
 _MAX_OPCOES = 10
+_EMENDA_DIAS = 15
+_EMENDA_SALTO = 0.03
+_EMENDA_NOTAVEL = 0.005
+_REPETICAO_DIAS = 3
 
 
 def _pontua(cnpj: str) -> str:
     return f'{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}'
+
+
+def _data(valor: datetime.date | str | None) -> datetime.date | None:
+    return datetime.date.fromisoformat(valor) if isinstance(valor, str) else valor
 
 
 def _classes(cadastro: dict[str, pl.DataFrame]) -> pl.DataFrame:
@@ -195,3 +214,319 @@ def fundo(identificador: str) -> dict:
     """
     achado = _localiza(_cvm.cadastro(), identificador)
     return {campo: achado[campo] for campo in _CADASTRO}
+
+
+def _nomes_subclasses(cadastro: dict[str, pl.DataFrame], achado: dict) -> dict[str, str]:
+    linhas = cadastro['subclasse'].filter(pl.col('ID_Registro_Classe') == achado['id_classe'])
+    return dict(zip(linhas['ID_Subclasse'], linhas['Denominacao_Social']))
+
+
+def _ultimas(diario: pl.DataFrame) -> pl.DataFrame:
+    """Última linha de cada série ainda viva: subclasses, ou a classe se ela não tiver nenhuma."""
+    if diario.is_empty():
+        return diario
+    ultimas = diario.group_by('subclasse', maintain_order=True).last()
+    ultimas = ultimas.filter(
+        pl.col('data') >= pl.col('data').max() - datetime.timedelta(days=_EMENDA_DIAS)
+    )
+    subclasses = ultimas.filter(pl.col('subclasse').is_not_null())
+    return ultimas if subclasses.is_empty() else subclasses
+
+
+def _escolhe_subclasse(
+    vivas: list[str | None], nomes: dict[str, str], pedida: str | None
+) -> str | None:
+    """ID da subclasse pedida (pelo ID ou parte do nome), ou da única; várias sem escolha é erro."""
+    lista = '\n'.join(f'{s}  {nomes.get(s, "")}'.rstrip() for s in vivas if s)
+    if pedida is None:
+        if len(vivas) == 1:
+            return vivas[0]
+        raise ValueError(
+            f'o fundo tem {len(vivas)} subclasses, cada uma com a sua cota; '
+            f'escolha com --subclasse:\n{lista}'
+        )
+    if not lista:
+        raise ValueError('o fundo não tem subclasses')
+    alvo = pedida.strip().upper()
+    if alvo in vivas:
+        return alvo
+    palavras = _normaliza(pedida).split()
+    achadas = [s for s in vivas if s and all(p in _normaliza(nomes.get(s) or '') for p in palavras)]
+    if len(achadas) != 1 or not palavras:
+        raise ValueError(f'{len(achadas)} subclasses para {pedida!r}; as do fundo são:\n{lista}')
+    return achadas[0]
+
+
+def _serie(diario: pl.DataFrame, subclasse: str | None) -> pl.DataFrame:
+    """Dias de uma série, com cota positiva.
+
+    Quando a classe passou a ter subclasses e a cota seguiu sem salto, junta o histórico da classe.
+    """
+    diario = diario.filter(pl.col('cota') > 0)
+    if subclasse is None:
+        return diario.filter(pl.col('subclasse').is_null())
+    atual = diario.filter(pl.col('subclasse') == subclasse)
+    if atual.is_empty():
+        return atual
+    comeco = atual['data'][0]
+    antes = diario.filter(pl.col('subclasse').is_null() & (pl.col('data') < comeco))
+    if antes.is_empty():
+        return atual
+    dias = (comeco - antes['data'][-1]).days
+    salto = abs(atual['cota'][0] / antes['cota'][-1] - 1)
+    if dias > _EMENDA_DIAS or salto > _EMENDA_SALTO:
+        logger.warning(
+            'a subclasse %s aparece em %s sem continuar a cota da classe; histórico só a partir daí',
+            subclasse,
+            comeco,
+        )
+        return atual
+    logger.log(
+        logging.WARNING if salto > _EMENDA_NOTAVEL else logging.INFO,
+        'a cota junta a da classe até %s com a da subclasse %s desde %s (variação de %.2f%%)',
+        antes['data'][-1],
+        subclasse,
+        comeco,
+        100 * (atual['cota'][0] / antes['cota'][-1] - 1),
+    )
+    return pl.concat([antes, atual])
+
+
+def _avisa_repeticao(serie: pl.DataFrame) -> None:
+    """Avisa quando o administrador reenvia o mesmo informe: a cota para e o retorno sai menor."""
+    campos = ['cota', 'patrimonio', 'captacao', 'resgate']
+    if serie['cota'].n_unique() < 2:
+        return
+    ultima = serie.select(campos).row(-1)
+    diferentes = [linha != ultima for linha in serie.select(campos).iter_rows()]
+    dias = diferentes[::-1].index(True) if True in diferentes else 0
+    if dias >= _REPETICAO_DIAS:
+        logger.warning(
+            'o informe repete os mesmos números há %d dias úteis, desde %s; a cota pode estar parada',
+            dias,
+            serie['data'][-dias],
+        )
+
+
+def _cdi(datas: list[datetime.date]) -> list[float | None]:
+    """CDI acumulado entre cada par de datas seguidas; None se o Banco Central não responder."""
+    if len(datas) < 2:
+        return []
+    try:
+        taxas = correcao.taxas('cdi', datas[0], datas[-1])
+    except (requests.RequestException, ValueError) as e:
+        logger.warning('sem CDI do Banco Central para comparar: %s', e)
+        return [None] * (len(datas) - 1)
+    dias = taxas.index.date
+    return [
+        float((1 + taxas[(dias >= de) & (dias < ate)]).prod() - 1)
+        for de, ate in zip(datas, datas[1:])
+    ]
+
+
+def _cota_em(serie: pl.DataFrame, data: datetime.date) -> dict | None:
+    """Última cota até `data`, se não estiver mais de dez dias atrás."""
+    antes = serie.filter(
+        (pl.col('data') <= data) & (pl.col('data') >= data - datetime.timedelta(days=10))
+    )
+    return None if antes.is_empty() else antes.row(-1, named=True)
+
+
+def _recente(cnpj: str) -> pl.DataFrame:
+    atual = _cvm.mes_de(_cvm.hoje())
+    return _cvm.diario(cnpj, [_cvm.soma_meses(atual, -1), atual])
+
+
+def _retornos(
+    cnpj: str, recente: pl.DataFrame, subclasse: str | None, data: datetime.date
+) -> dict[str, float | None]:
+    bases = {
+        'mes': data.replace(day=1) - datetime.timedelta(days=1),
+        'ano': datetime.date(data.year - 1, 12, 31),
+        '12m': correcao._um_ano_antes(data),
+    }
+    faltam = {_cvm.mes_de(b) for b in bases.values()}
+    if bases['12m'].day <= 10:
+        faltam.add(_cvm.soma_meses(_cvm.mes_de(bases['12m']), -1))
+    hoje = _cvm.mes_de(_cvm.hoje())
+    faltam -= {hoje, _cvm.soma_meses(hoje, -1)}
+    diario = pl.concat([_cvm.diario(cnpj, sorted(faltam)), recente]).sort(
+        'data', maintain_order=True
+    )
+    serie = _serie(diario, subclasse).filter(pl.col('data') <= data)
+    _avisa_repeticao(serie)
+    ultima = serie.row(-1, named=True)
+    saida: dict[str, float | None] = {}
+    for periodo, limite in bases.items():
+        base = _cota_em(serie, limite)
+        if base is None:
+            logger.info('fundo: sem cota em %s para o retorno %s', limite, periodo)
+            saida[f'retorno_{periodo}'] = saida[f'cdi_{periodo}'] = None
+            continue
+        saida[f'retorno_{periodo}'] = round(ultima['cota'] / base['cota'] - 1, 6)
+        cdi = _cdi([base['data'], ultima['data']])[0]
+        saida[f'cdi_{periodo}'] = None if cdi is None else round(cdi, 6)
+    return saida
+
+
+def info(identificador: str, subclasse: str | None = None) -> dict:
+    """Cadastro, patrimônio, cota, cotistas e retornos no mês, no ano e em 12 meses, ao lado do CDI.
+
+    Com várias subclasses e sem `subclasse`, soma patrimônio e cotistas e deixa cota e retornos vazios.
+    """
+    cadastro = _cvm.cadastro()
+    achado = _localiza(cadastro, identificador)
+    nomes = _nomes_subclasses(cadastro, achado)
+    recente = _recente(achado['cnpj'])
+    ultimas = _ultimas(recente)
+    saida = {campo: achado[campo] for campo in _CADASTRO}
+    periodos = ('mes', 'ano', '12m')
+    vazios = {f'{c}_{p}': None for p in periodos for c in ('retorno', 'cdi')}
+    if ultimas.is_empty():
+        logger.warning('sem informe diário recente na CVM para %s', achado['nome'])
+        saida.update(
+            data=achado['data_patrimonio'],
+            patrimonio=achado['patrimonio'],
+            cota=None,
+            cotistas=None,
+            **vazios,
+        )
+        return saida
+
+    vivas = ultimas['subclasse'].to_list()
+    if subclasse is None and len(vivas) > 1:
+        logger.warning(
+            'o fundo tem %d subclasses, cada uma com a sua cota; '
+            'para cota e retornos, escolha com --subclasse:\n%s',
+            len(vivas),
+            '\n'.join(f'{s}  {nomes.get(s, "")}'.rstrip() for s in vivas),
+        )
+        retornos = vazios
+        cota = None
+    else:
+        escolhida = _escolhe_subclasse(vivas, nomes, subclasse)
+        ultimas = ultimas.filter(pl.col('subclasse').eq_missing(pl.lit(escolhida, pl.String)))
+        if escolhida is not None:
+            saida['subclasse'] = f'{escolhida} {nomes.get(escolhida, "")}'.rstrip()
+        cota = ultimas['cota'][0]
+        retornos = vazios
+        if cota is not None and cota > 0:
+            retornos = _retornos(achado['cnpj'], recente, escolhida, ultimas['data'][0])
+    saida.update(
+        data=ultimas['data'].max().isoformat(),
+        patrimonio=round(ultimas['patrimonio'].sum(), 2),
+        cota=cota,
+        cotistas=ultimas['cotistas'].sum(),
+        **retornos,
+    )
+    return saida
+
+
+def _periodo(
+    inicio: datetime.date | str | None, fim: datetime.date | str | None, padrao: int
+) -> tuple[datetime.date, datetime.date]:
+    hoje = _cvm.hoje()
+    fim = min(_data(fim) or hoje, hoje)
+    inicio = _data(inicio) or fim - datetime.timedelta(days=padrao)
+    if inicio > fim:
+        raise ValueError(f'início ({inicio}) depois do fim ({fim})')
+    return inicio, fim
+
+
+def cotas(
+    identificador: str,
+    inicio: datetime.date | str | None = None,
+    fim: datetime.date | str | None = None,
+    subclasse: str | None = None,
+) -> pd.DataFrame:
+    """Cota, patrimônio, captação, resgate e cotistas por dia. Default: últimos 30 dias.
+
+    Com subclasses, há uma linha por subclasse e dia. A CVM publica um arquivo de ~10 MB por mês
+    com todos os fundos, então períodos longos demoram na primeira vez.
+    """
+    inicio, fim = _periodo(inicio, fim, 30)
+    cadastro = _cvm.cadastro()
+    achado = _localiza(cadastro, identificador)
+    meses = _cvm.meses_entre(_cvm.mes_de(inicio), _cvm.mes_de(fim))
+    df = _cvm.diario(achado['cnpj'], meses).filter(pl.col('data').is_between(inicio, fim))
+    if subclasse is not None:
+        existentes = df['subclasse'].unique(maintain_order=True).to_list()
+        nomes = _nomes_subclasses(cadastro, achado)
+        df = df.filter(pl.col('subclasse') == _escolhe_subclasse(existentes, nomes, subclasse))
+    logger.debug('fundo: %d dias de %s entre %s e %s', df.height, achado['cnpj'], inicio, fim)
+    return df.with_columns(pl.col('data').dt.to_string('%Y-%m-%d')).to_pandas()[COLUNAS_COTAS]
+
+
+def _avisa_saltos(serie: pl.DataFrame) -> None:
+    saltos = serie.with_columns(razao=pl.col('cota') / pl.col('cota').shift(1)).filter(
+        (pl.col('razao') > 2) | (pl.col('razao') < 0.5)
+    )
+    for dia in saltos.iter_rows(named=True):
+        logger.warning(
+            'a cota foi multiplicada por %.4g em %s; pode ser desdobramento, amortização ou erro '
+            'do informe, e distorce o retorno',
+            dia['razao'],
+            dia['data'],
+        )
+
+
+def rentabilidade(
+    identificador: str,
+    inicio: datetime.date | str | None = None,
+    fim: datetime.date | str | None = None,
+    subclasse: str | None = None,
+) -> pd.DataFrame:
+    """Retorno mês a mês e acumulado, ao lado do CDI. Default: 12 meses.
+
+    `data` é o dia da última cota do mês. O primeiro mês conta da última cota do mês anterior, ou da
+    primeira cota do fundo se ele começou no período.
+    """
+    hoje = _cvm.hoje()
+    fim = min(_data(fim) or hoje, hoje)
+    ultimo = _cvm.mes_de(fim)
+    primeiro = _cvm.mes_de(_data(inicio)) if inicio else _cvm.soma_meses(ultimo, -11)
+    if primeiro > ultimo:
+        raise ValueError(f'início ({inicio}) depois do fim ({fim})')
+
+    cadastro = _cvm.cadastro()
+    achado = _localiza(cadastro, identificador)
+    meses = _cvm.meses_entre(_cvm.soma_meses(primeiro, -1), ultimo)
+    diario = _cvm.diario(achado['cnpj'], meses).filter(pl.col('data') <= fim)
+    vazio = pd.DataFrame(columns=COLUNAS_RENTABILIDADE)
+    ultimas = _ultimas(diario)
+    if ultimas.is_empty():
+        return vazio
+    escolhida = _escolhe_subclasse(
+        ultimas['subclasse'].to_list(), _nomes_subclasses(cadastro, achado), subclasse
+    )
+    serie = _serie(diario, escolhida)
+    if serie.is_empty():
+        return vazio
+    _avisa_saltos(serie)
+    _avisa_repeticao(serie)
+
+    fechamentos = serie.group_by(
+        pl.col('data').dt.strftime('%Y-%m').alias('mes'), maintain_order=True
+    ).last()
+    if fechamentos['mes'][0] == meses[0]:
+        base = fechamentos.row(0, named=True)
+        fechamentos = fechamentos.slice(1)
+    else:
+        base = serie.row(0, named=True)
+        logger.info('fundo: primeira cota em %s; retorno contado daí', base['data'])
+    if fechamentos.is_empty():
+        return vazio
+
+    datas = [base['data'], *fechamentos['data'].to_list()]
+    cota = fechamentos['cota'].to_pandas()
+    cdi = pd.Series(_cdi(datas), dtype=float)
+    return pd.DataFrame(
+        {
+            'data': [d.isoformat() for d in datas[1:]],
+            'cota': cota,
+            'retorno': (cota / cota.shift(1, fill_value=base['cota']) - 1).round(6),
+            'cdi': cdi.round(6),
+            'acumulado': (cota / base['cota'] - 1).round(6),
+            'cdi_acumulado': ((1 + cdi).cumprod() - 1).round(6),
+        }
+    )
