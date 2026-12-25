@@ -72,6 +72,7 @@ Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro e
 | IPCA acumulado em 12 meses | `finbr macro acumulado ipca -f json` |
 | Ações com P/L < 10 e dividend yield > 6% | `finbr screener -w "p_l > 0 and p_l < 10 and dy > 6" --sort dy --desc -f json` |
 | DRE anual da PETR4 (CVM) | `finbr acao PETR4 resultados -f json` |
+| Resumo de várias ações de uma vez | `finbr acao CPFE3,BBDC4,VALE3 -f json` |
 | Número de ações da SIMH3 por trimestre (CVM) | `finbr acao SIMH3 capital -f json` |
 | Fatos relevantes da SIMH3 nos últimos 6 meses (CVM) | `finbr acao SIMH3 documentos --tipo "fato relevante" --since -6m -f json` |
 | Fechamento de PETR4, VALE3 e ITUB4 no último ano | `finbr acao PETR4,VALE3,ITUB4 precos --since -1y -f csv` |
@@ -168,6 +169,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 
 ```bash
 finbr acao PETR4                         # resumo: cotação, setor, múltiplos, balanço resumido (Fundamentus)
+finbr acao PETR4,VALE3,ITUB4 -f json     # resumo de várias ações: uma lista, um item por ticker
 finbr acao PETR4 dividendos              # histórico de proventos (Fundamentus)
 finbr acao PETR4 resultados              # DRE anual dos últimos anos (CVM)
 finbr acao PETR4 resultados --periodo trimestral --ano-inicio 2024
@@ -182,7 +184,18 @@ finbr acao PETR4,VALE3,ITUB4 precos      # fechamento de vários tickers, um por
 finbr acao PETR4,VALE3 precos --campo volume
 ```
 
-Vários tickers vão separados por vírgula (o token seguinte é o verbo) e só valem para `precos`.
+Todos os verbos de `acao` aceitam vários tickers, separados por vírgula e sem espaço. `precos` traz um ticker por coluna; os demais empilham as linhas, com a coluna `ticker` na frente (em `info`, `papel`).
+
+Se algum ticker falhar, a saída traz os que deram certo, o stderr diz quais faltaram e por quê, e o código de saída é `1` (`2` se nenhum ticker for válido). Se a fonte atingir o limite de requisições, a busca para e lista os que faltam, para repetir em lotes menores:
+
+```
+erro: 37 de 50 tickers obtidos; a saída está incompleta
+busca interrompida em WEGE3: limite de requisições do Fundamentus: ...
+faltam (13): WEGE3,ABEV3,...
+espere cerca de 1 minuto e repita o comando só com os que faltam, em lotes menores
+```
+
+`info`, `dividendos`, `trimestrais` e `apresentacoes` fazem uma requisição por ticker. Para comparar múltiplos de muitas ações, `finbr screener` traz todas em uma requisição só.
 
 `resultados`, `balanco` e `fluxo` vêm dos dados abertos da CVM (DFP anual e ITR trimestral), exatamente como a empresa entregou: valores em reais, formato longo (`ticker, data, conta, descricao, valor`), com o plano de contas padronizado da CVM (`3.01` receita, `3.11` lucro, `1` ativo total, `6.01` caixa operacional...). Consolidado por padrão, com fallback para o individual. No trimestral, os valores de DRE e fluxo são do próprio trimestre (o 4º é o ano menos os 9 meses). O primeiro uso baixa os arquivos da CVM (~13 MB por ano no anual, ~30 MB no trimestral); depois fica em cache.
 
