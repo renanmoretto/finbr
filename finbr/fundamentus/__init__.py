@@ -7,7 +7,7 @@ import requests
 from bs4 import BeautifulSoup
 from unidecode import unidecode
 
-from .._http import USER_AGENT
+from .._http import USER_AGENT, LimiteDeRequisicoes
 
 
 URL = 'https://fundamentus.com.br'
@@ -23,14 +23,16 @@ def _request(url: str) -> requests.Response:
         logger.debug(
             'fundamentus: %s -> %s (%d bytes)', url, response.status_code, len(response.content)
         )
-        response.raise_for_status()
-        if response.content:
-            return response
+        if response.status_code != 429:
+            response.raise_for_status()
+            if response.content:
+                return response
         if espera is not None:
             logger.warning('fundamentus: limite de requisições; nova tentativa em %ds', espera)
             time.sleep(espera)
-    raise requests.RequestException(
-        f'fundamentus: {url} devolveu página vazia (limite de requisições); espere e tente de novo'
+    raise LimiteDeRequisicoes(
+        f'limite de requisições do Fundamentus: {url} sem resposta após '
+        f'{len(_ESPERAS) + 1} tentativas em {sum(_ESPERAS)}s'
     )
 
 

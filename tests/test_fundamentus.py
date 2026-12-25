@@ -4,6 +4,7 @@ from unittest import mock
 import requests
 
 from finbr import fundamentus
+from finbr._http import LimiteDeRequisicoes
 
 
 def _pagina(html: str):
@@ -22,9 +23,27 @@ class TestRequest(unittest.TestCase):
                 assert fundamentus._request('http://x') is cheia
             sleep.assert_called_once_with(6)
             with mock.patch('finbr.fundamentus.requests.get', return_value=vazia) as m:
-                with self.assertRaisesRegex(requests.RequestException, 'página vazia'):
+                with self.assertRaisesRegex(LimiteDeRequisicoes, '3 tentativas em 18s'):
                     fundamentus._request('http://x')
         assert m.call_count == 3
+
+    def test_429_conta_como_limite(self):
+        recusada = mock.Mock(content=b'Too Many Requests', status_code=429)
+        with (
+            mock.patch('finbr.fundamentus.time.sleep'),
+            mock.patch('finbr.fundamentus.requests.get', return_value=recusada),
+            self.assertLogs('finbr.fundamentus', 'WARNING'),
+            self.assertRaises(LimiteDeRequisicoes),
+        ):
+            fundamentus._request('http://x')
+
+    def test_outro_erro_http_nao_e_limite(self):
+        falha = mock.Mock(status_code=500, content=b'')
+        falha.raise_for_status.side_effect = requests.HTTPError('500')
+        with mock.patch('finbr.fundamentus.requests.get', return_value=falha) as m:
+            with self.assertRaises(requests.HTTPError):
+                fundamentus._request('http://x')
+        assert m.call_count == 1
 
 
 class TestDetalhes(unittest.TestCase):
