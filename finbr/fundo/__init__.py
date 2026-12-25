@@ -39,6 +39,18 @@ COLUNAS_COTAS = [
     'cotistas',
 ]
 COLUNAS_RENTABILIDADE = ['data', 'cota', 'retorno', 'cdi', 'acumulado', 'cdi_acumulado']
+COLUNAS_CARTEIRA = [
+    'data',
+    'tipo',
+    'ativo',
+    'codigo',
+    'descricao',
+    'emissor',
+    'vencimento',
+    'quantidade',
+    'valor',
+    'percentual',
+]
 
 _CADASTRO = (
     'cnpj',
@@ -55,6 +67,9 @@ _CADASTRO = (
 )
 _CNPJ = re.compile(r'[0-9A-Z]{2}\.?[0-9A-Z]{3}\.?[0-9A-Z]{3}/?[0-9A-Z]{4}-?[0-9]{2}')
 _MAX_OPCOES = 10
+_OCULTO_ACEITO = 0.05
+_MAX_ARQUIVOS_CARTEIRA = 6
+_MAX_NIVEIS = 5
 _EMENDA_DIAS = 15
 _EMENDA_SALTO = 0.03
 _EMENDA_NOTAVEL = 0.005
@@ -530,3 +545,138 @@ def rentabilidade(
             'cdi_acumulado': ((1 + cdi).cumprod() - 1).round(6),
         }
     )
+
+
+def _abre(
+    carteiras: _cvm.Carteiras, posicoes: pl.DataFrame, caminho: tuple[str, ...]
+) -> pl.DataFrame:
+    """Troca as cotas de fundos do mesmo arquivo pelas posições deles, na proporção investida."""
+    if len(caminho) > _MAX_NIVEIS:
+        return posicoes
+    partes = []
+    mantidas = []
+    for linha in posicoes.iter_rows(named=True):
+        cnpj = linha['codigo'] or ''
+        total = carteiras.patrimonio(cnpj) if '/' in cnpj else None
+        dentro = pl.DataFrame()
+        if linha['valor'] and total and total > 0 and cnpj not in caminho:
+            dentro = carteiras.posicoes(cnpj)
+        if dentro.is_empty():
+            mantidas.append(True)
+            continue
+        mantidas.append(False)
+        parte = linha['valor'] / total
+        logger.info('fundo: abrindo %s (%.2f%% dele)', linha['descricao'], 100 * parte)
+        dentro = dentro.with_columns(pl.col('quantidade', 'valor') * parte)
+        partes.append(_abre(carteiras, dentro, (*caminho, cnpj)))
+    if not partes:
+        return posicoes
+    chave = [c for c in posicoes.columns if c not in ('quantidade', 'valor')]
+    return (
+        pl.concat([posicoes.filter(mantidas), *partes])
+        .group_by(chave, maintain_order=True)
+        .agg(
+            pl.when(pl.col(c).count() > 0).then(pl.col(c).sum()).alias(c)
+            for c in ('quantidade', 'valor')
+        )
+        .select(posicoes.columns)
+    )
+
+
+def _oculto(posicoes: pl.DataFrame, patrimonio: float) -> tuple[float, datetime.date | None]:
+    """Parte do patrimônio em posições ocultas e a data em que a última delas abre."""
+    ocultas = posicoes.filter(pl.col('oculto_ate').is_not_null())
+    if ocultas.is_empty():
+        return 0.0, None
+    parte = ocultas['valor'].abs().sum() / abs(patrimonio) if patrimonio else 1.0
+    return parte, datetime.date.fromisoformat(ocultas['oculto_ate'].max())
+
+
+def _fim_do_mes(mes: str) -> datetime.date:
+    proximo = datetime.date.fromisoformat(f'{_cvm.soma_meses(mes, 1)}-01')
+    return proximo - datetime.timedelta(days=1)
+
+
+def _mes_aberto(mes: str, abre_em: datetime.date) -> str:
+    """Mês mais recente já aberto se todos seguirem o prazo de `mes`, que abre em `abre_em`."""
+    prazo = abre_em - _fim_do_mes(mes)
+    candidato = _cvm.soma_meses(mes, -1)
+    while _fim_do_mes(candidato) + prazo > _cvm.hoje():
+        candidato = _cvm.soma_meses(candidato, -1)
+    return candidato
+
+
+def carteira(identificador: str, mes: str | None = None, abrir: bool = False) -> pd.DataFrame:
+    """Posições no fim de `mes` ('AAAA-MM'), da maior para a menor. Default: a mais recente aberta.
+
+    O gestor pode ocultar posições por até 180 dias; enquanto isso a CVM só publica a soma por tipo,
+    que aparece com a data de abertura em `descricao`. Com `abrir`, as cotas de outros fundos dão
+    lugar às posições deles, na proporção investida. Passivos são negativos; `percentual` é a parte
+    do patrimônio.
+
+    Colunas: data, tipo, ativo, codigo, descricao, emissor, vencimento, quantidade, valor, percentual.
+    """
+    if mes is not None and not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', mes):
+        raise ValueError(f'mês inválido: {mes!r} (use AAAA-MM)')
+    achado = _localiza(_cvm.cadastro(), identificador)
+    cnpj = achado['cnpj']
+    procurado = mes or _cvm.soma_meses(_cvm.mes_de(_cvm.hoje()), -1)
+    oculto_recente: tuple[str, datetime.date] | None = None
+    for _ in range(1 if mes else _MAX_ARQUIVOS_CARTEIRA):
+        carteiras = _cvm.carteiras(procurado)
+        patrimonio = carteiras.patrimonio(cnpj) if carteiras else None
+        if patrimonio is None:
+            if mes:
+                raise ValueError(f'sem carteira de {mes} na CVM para {achado["nome"]}')
+            logger.info('fundo: sem carteira de %s em %s', cnpj, procurado)
+            procurado = _cvm.soma_meses(procurado, -1)
+            continue
+        posicoes = carteiras.posicoes(cnpj)
+        if abrir:
+            posicoes = _abre(carteiras, posicoes, (cnpj,))
+        parte, abre_em = _oculto(posicoes, patrimonio)
+        logger.info('fundo: carteira de %s com %.1f%% oculto', procurado, 100 * parte)
+        if mes or parte <= _OCULTO_ACEITO:
+            break
+        oculto_recente = oculto_recente or (procurado, abre_em)
+        procurado = _mes_aberto(procurado, abre_em)
+    else:
+        if oculto_recente:
+            raise ValueError(
+                f'nenhuma carteira aberta de {achado["nome"]}: a de {oculto_recente[0]} abre em '
+                f'{oculto_recente[1]}; `--mes {oculto_recente[0]}` mostra as somas por tipo'
+            )
+        raise ValueError(f'nenhuma carteira recente na CVM para {achado["nome"]}')
+
+    if oculto_recente:
+        logger.warning(
+            'a carteira de %s fica oculta até %s; esta é a de %s, a mais recente já aberta',
+            oculto_recente[0],
+            oculto_recente[1],
+            procurado,
+        )
+    elif abre_em:
+        logger.warning('posições ocultas até %s aparecem só somadas por tipo', abre_em)
+    return _tabela_carteira(posicoes, patrimonio, _fim_do_mes(procurado))
+
+
+def _tabela_carteira(
+    posicoes: pl.DataFrame, patrimonio: float, data: datetime.date
+) -> pd.DataFrame:
+    soma = posicoes['valor'].sum()
+    if patrimonio and abs(soma / patrimonio - 1) > 0.05:
+        logger.warning(
+            'as posições somam %.1f%% do patrimônio de R$ %.2f; o informe do fundo não fecha',
+            100 * soma / patrimonio,
+            patrimonio,
+        )
+    df = posicoes.sort(pl.col('valor').abs(), descending=True, nulls_last=True).with_columns(
+        data=pl.lit(data.isoformat()),
+        descricao=pl.coalesce(
+            pl.format('oculto até {}', pl.col('oculto_ate')), pl.col('descricao')
+        ),
+        quantidade=pl.col('quantidade').round(6),
+        valor=pl.col('valor').round(2),
+        percentual=(pl.col('valor') / patrimonio).round(6) if patrimonio else pl.lit(None),
+    )
+    return df.select(COLUNAS_CARTEIRA).to_pandas()

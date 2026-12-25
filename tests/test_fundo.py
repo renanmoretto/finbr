@@ -58,6 +58,35 @@ def _diario(mes, *linhas):
     return {f'{nome}.zip': _zip(**{nome: '\n'.join([_CAB_DIARIO, *linhas]) + '\n'})}
 
 
+def _cda(mes, patrimonios, fundos=(), acoes=(), outros=(), ocultos=()):
+    anomes = mes.replace('-', '')
+    fim = f'{mes}-28'
+    cab = 'TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;TP_APLIC'
+    comum = f'{cab};TP_ATIVO;QT_POS_FINAL;VL_MERC_POS_FINAL'
+    blocos = {
+        f'cda_fi_PL_{anomes}': 'TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;VL_PATRIM_LIQ\n'
+        + ''.join(f'F;{c};X;{fim};{v}\n' for c, v in patrimonios.items()),
+        f'cda_fi_BLC_2_{anomes}': f'{comum};CNPJ_FUNDO_CLASSE_COTA;ID_SUBCLASSE;NM_FUNDO_CLASSE_SUBCLASSE_COTA\n'
+        + ''.join(
+            f'F;{c};X;{fim};Cotas de Fundos;Fundo de Investimento;{q};{v};{alvo};;FUNDO {alvo}\n'
+            for c, alvo, q, v in fundos
+        ),
+        f'cda_fi_BLC_4_{anomes}': f'{comum};CD_ATIVO;DS_ATIVO;CD_ISIN;DT_FIM_VIGENCIA\n'
+        + ''.join(
+            f'F;{c};X;{fim};{tipo};Ação ordinária;{q};{v};{papel};{papel} ON;BR;2026-12-18\n'
+            for c, tipo, papel, q, v in acoes
+        ),
+        f'cda_fi_BLC_8_{anomes}': f'{comum};DS_ATIVO;EMISSOR\n'
+        + ''.join(f'F;{c};X;{fim};{tipo};Outros;;{v};{tipo};\n' for c, tipo, v in outros),
+        f'cda_fie_{anomes}': 'lixo\n',
+    }
+    if ocultos:
+        blocos[f'cda_fi_CONFID_{anomes}'] = f'{cab};VL_MERC_POS_FINAL;DT_CONFID_APLIC\n' + ''.join(
+            f'F;{c};X;{fim};{tipo};{v};{ate}\n' for c, tipo, v, ate in ocultos
+        )
+    return {f'cda_fi_{anomes}.zip': _zip(**blocos)}
+
+
 _CDI = pd.Series(0.001, index=pd.bdate_range('2025-01-01', '2026-12-31'), name=12)
 
 
@@ -318,6 +347,131 @@ class TestSubclasses(TestFundo):
         assert len(fundo.cotas(COM_SUBCLASSES, '2026-12-01')) == 4
         uma = fundo.cotas(COM_SUBCLASSES, '2026-12-01', subclasse='institucional')
         assert uma['cota'].tolist() == [20, 21]
+
+
+class TestCarteira(TestFundo):
+    def _maio(self, mes='2026-05'):
+        return _cda(
+            mes,
+            {FEEDER: 1000, MASTER: 5000, CAIXA: 100},
+            fundos=[
+                (FEEDER, MASTER, 10, 990),
+                (FEEDER, CAIXA, 1, 20),
+                (MASTER, CAIXA, 5, 50),
+                (CAIXA, MASTER, 0, 0),
+            ],
+            acoes=[
+                (MASTER, 'Ações', 'ENEV3', 100, 5000),
+                (
+                    MASTER,
+                    'Obrigações por ações e outros TVM recebidos em empréstimo',
+                    'ITUB4',
+                    9,
+                    50,
+                ),
+            ],
+            outros=[(FEEDER, 'Valores a pagar', 10), (CAIXA, 'Disponibilidades', 100)],
+        )
+
+    def test_carteira_com_passivo_negativo(self):
+        self.arquivos.update(self._maio('2026-11'))
+        with (
+            self.assertNoLogs('finbr.fundo', 'WARNING')
+            if hasattr(self, 'assertNoLogs')
+            else mock.MagicMock()
+        ):
+            df = fundo.carteira(FEEDER)
+        assert list(df.columns) == fundo.COLUNAS_CARTEIRA
+        assert df['valor'].tolist() == [990, 20, -10]
+        assert df['percentual'].tolist() == [0.99, 0.02, -0.01]
+        assert df['codigo'].tolist()[:2] == [MASTER, CAIXA]
+        assert set(df['data']) == {'2026-11-30'}
+
+    def test_vencimento_so_onde_o_papel_vence(self):
+        self.arquivos.update(
+            _cda(
+                '2026-11',
+                {MASTER: 100},
+                acoes=[
+                    (MASTER, 'Ações', 'ENEV3', 1, 60),
+                    (MASTER, 'Opções - Posições titulares', 'ENEVL16', 1, 40),
+                ],
+            )
+        )
+        df = fundo.carteira(MASTER)
+        assert df['codigo'].tolist() == ['ENEV3', 'ENEVL16']
+        assert pd.isna(df['vencimento'][0]) and df['vencimento'][1] == '2026-12-18'
+
+    def test_abrir_troca_fundos_pelas_posicoes_deles(self):
+        self.arquivos.update(self._maio('2026-11'))
+        df = fundo.carteira(FEEDER, abrir=True).set_index('descricao')
+        assert df.loc['ENEV3 ON', 'valor'] == 990
+        self.assertAlmostEqual(df.loc['ENEV3 ON', 'quantidade'], 19.8)
+        self.assertAlmostEqual(df.loc['ITUB4 ON', 'valor'], -9.9)
+        self.assertAlmostEqual(df.loc['Disponibilidades', 'valor'], 20 + 9.9)
+        assert pd.isna(df.loc['Disponibilidades', 'quantidade'])
+        assert df['valor'].sum() == 1000
+
+    def _ocultas(self):
+        self.arquivos.update(self._maio())
+        for mes, ate in {'2026-10': '2027-04-29', '2026-11': '2027-05-29'}.items():
+            self.arquivos.update(
+                _cda(mes, {FEEDER: 1000}, ocultos=[(FEEDER, 'Cotas de Fundos', 1000, ate)])
+            )
+
+    def test_oculta_vai_direto_ao_mes_aberto(self):
+        self._ocultas()
+        with self.assertLogs('finbr.fundo', 'WARNING') as logs:
+            df = fundo.carteira(FEEDER)
+        assert set(df['data']) == {'2026-05-31'}
+        assert 'a carteira de 2026-11 fica oculta até 2027-05-29' in logs.output[0]
+        assert [n for n in self.baixados if n.startswith('cda')] == [
+            'cda_fi_202611.zip',
+            'cda_fi_202605.zip',
+        ]
+
+    def test_mes_pedido_mostra_a_soma_oculta(self):
+        self._ocultas()
+        with self.assertLogs('finbr.fundo', 'WARNING') as logs:
+            df = fundo.carteira(FEEDER, '2026-10')
+        assert df['descricao'].tolist() == ['oculto até 2027-04-29']
+        assert df['valor'].tolist() == [1000]
+        assert 'somadas por tipo' in logs.output[0]
+
+    def test_master_oculto_so_importa_ao_abrir(self):
+        self.arquivos.update(self._maio())
+        self.arquivos.update(
+            _cda(
+                '2026-11',
+                {FEEDER: 1000, MASTER: 5000},
+                fundos=[(FEEDER, MASTER, 10, 1000)],
+                ocultos=[(MASTER, 'Ações', 5000, '2027-05-29')],
+            )
+        )
+        assert set(fundo.carteira(FEEDER)['data']) == {'2026-11-30'}
+        with self.assertLogs('finbr.fundo', 'WARNING'):
+            assert set(fundo.carteira(FEEDER, abrir=True)['data']) == {'2026-05-31'}
+
+    def test_sem_carteira(self):
+        with self.assertRaisesRegex(ValueError, 'nenhuma carteira recente'):
+            fundo.carteira(FEEDER)
+        with self.assertRaisesRegex(ValueError, 'sem carteira de 2026-01'):
+            fundo.carteira(FEEDER, '2026-01')
+        with self.assertRaisesRegex(ValueError, 'mês inválido'):
+            fundo.carteira(FEEDER, '2026-13')
+        self.arquivos.update(
+            _cda('2026-11', {FEEDER: 10}, ocultos=[(FEEDER, 'Ações', 10, '2027-05-29')])
+        )
+        with self.assertRaisesRegex(ValueError, 'a de 2026-11 abre em 2027-05-29'):
+            fundo.carteira(FEEDER)
+
+    def test_soma_que_nao_fecha_avisa(self):
+        self.arquivos.update(
+            _cda('2026-11', {FEEDER: 1000}, outros=[(FEEDER, 'Disponibilidades', 500)])
+        )
+        with self.assertLogs('finbr.fundo', 'WARNING') as logs:
+            fundo.carteira(FEEDER)
+        assert 'somam 50.0% do patrimônio' in logs.output[0]
 
 
 if __name__ == '__main__':
