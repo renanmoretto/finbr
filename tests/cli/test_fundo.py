@@ -51,6 +51,17 @@ class TestFundoCli(unittest.TestCase):
                 assert self._run('buscar', 'nada').exit_code == 0
         assert "'nada'" in logs.output[0]
 
+    def test_buscar_limita_e_avisa(self):
+        df = pd.DataFrame({'cnpj': [str(n) for n in range(30)]})
+        with mock.patch('finbr.fundo.buscar', return_value=df):
+            with self.assertLogs('finbr.cli._fundo', 'WARNING') as logs:
+                r = self._run('buscar', 'itau', '-f', 'csv')
+            assert len(r.stdout.splitlines()) == 21
+            assert '30 fundos' in logs.output[0] and '--limite 0' in logs.output[0]
+            for limite in ('0', '30'):
+                r = self._run('buscar', 'itau', '--limite', limite, '-f', 'csv')
+                assert len(r.stdout.splitlines()) == 31
+
     def test_nome_sem_aspas_sugere_aspas(self):
         r = self._run('dynamo', 'cougar')
         assert r.exit_code == 2

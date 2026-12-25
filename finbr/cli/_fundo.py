@@ -37,6 +37,7 @@ class _Grupo(grupo_com_verbo_padrao('info')):
 
 app = typer.Typer(cls=_Grupo, no_args_is_help=True)
 
+_LIMITE_BUSCA = 20
 _FMT = typer.Option(Format.auto, '--format', '-f', help='Formato de saída.')
 _OUTPUT = typer.Option(None, '--output', '-o', help='Salvar em arquivo.')
 _SUBCLASSE = typer.Option(
@@ -192,6 +193,12 @@ def carteira(
 def buscar(
     ctx: typer.Context,
     nome: List[str] = typer.Argument(..., help='Palavras do nome, em qualquer ordem.'),
+    limite: int = typer.Option(
+        _LIMITE_BUSCA,
+        '--limite',
+        min=0,
+        help='Máximo de fundos, dos maiores para os menores; 0 traz todos.',
+    ),
     fmt: Format = _FMT,
     output: Optional[Path] = _OUTPUT,
 ) -> None:
@@ -201,6 +208,14 @@ def buscar(
         data = fundo.buscar(texto)
     if data.empty:
         logger.warning('nenhum fundo ativo com %r no nome na CVM', texto)
+    if limite and len(data) > limite:
+        logger.warning(
+            '%d fundos com %r no nome; aqui estão os %d maiores (--limite 0 traz todos)',
+            len(data),
+            texto,
+            limite,
+        )
+        data = data.head(limite)
     emit(
         data,
         fmt=fmt,
