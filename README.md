@@ -160,7 +160,7 @@ FINBR_NO_CACHE=1 finbr macro cdi         # ignora o cache nesta chamada
 ```
 
 - Diretório: `~/.cache/finbr` (ou `$XDG_CACHE_HOME/finbr`; `FINBR_CACHE_DIR` sobrescreve).
-- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira (o que foi baixado antes do fechamento é baixado de novo); ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram; títulos públicos 3h, e meses encerrados de `negociacoes` não expiram.
+- Validade: SGS 1h; COTAHIST de pregões e anos encerrados não expira (o que foi baixado antes do fechamento é baixado de novo); ano corrente 6h, dia corrente 1h; CVM 1 dia (ano corrente e anterior) ou 30 dias (anos mais antigos); cadastro de companhias, FIIs e BDRs na B3 1 dia; documentos de FIIs já baixados não expiram; títulos públicos 3h, e meses encerrados de `negociacoes` não expiram.
 - Vale também para o uso como biblioteca (`sgs.get`, `cotahist.get`, `cotahist.get_ano`).
 
 ## Exemplos
@@ -198,6 +198,8 @@ espere cerca de 1 minuto e repita o comando só com os que faltam, em lotes meno
 `info`, `dividendos`, `trimestrais` e `apresentacoes` fazem uma requisição por ticker. Para comparar múltiplos de muitas ações, `finbr screener` traz todas em uma requisição só.
 
 `resultados`, `balanco` e `fluxo` vêm dos dados abertos da CVM (DFP anual e ITR trimestral), exatamente como a empresa entregou: valores em reais, formato longo (`ticker, data, conta, descricao, valor`), com o plano de contas padronizado da CVM (`3.01` receita, `3.11` lucro, `1` ativo total, `6.01` caixa operacional...). Consolidado por padrão, com fallback para o individual. No trimestral, os valores de DRE e fluxo são do próprio trimestre (o 4º é o ano menos os 9 meses). O primeiro uso baixa os arquivos da CVM (~13 MB por ano no anual, ~30 MB no trimestral); depois fica em cache.
+
+A empresa é encontrada pelo ticker no cadastro da CVM (FCA). Algumas não informam o ticker ali (BPAC11, CSNA3, CMIN3...); nesses casos o `finbr` usa a lista de companhias da B3.
 
 `capital` mostra as ações do capital integralizado (ON, PN e total) e as em tesouraria a cada trimestre, também da CVM. Cerca de um quarto das empresas informa em milhares sem indicar isso no arquivo; o `finbr` detecta a escala comparando com o formulário de referência (FRE) e devolve sempre em unidades (nesses casos, com precisão de mil ações). Algumas empresas informam o total já sem as ações em tesouraria. O primeiro uso baixa ~50 MB por ano pedido.
 
