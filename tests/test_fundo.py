@@ -28,7 +28,7 @@ _FUNDOS = """ID_Registro_Fundo;CNPJ_Fundo;Tipo_Fundo;Denominacao_Social;Situacao
 _CLASSES = """ID_Registro_Fundo;ID_Registro_Classe;CNPJ_Classe;Data_Registro;Tipo_Classe;Denominacao_Social;Situacao;Classificacao;Classificacao_Anbima;Publico_Alvo;Forma_Condominio;Exclusivo;Patrimonio_Liquido;Data_Patrimonio_Liquido
 1;10;11111111000111;2024-01-01;Classes de Cotas de Fundos FIF;NOME ANTIGO;Em Funcionamento Normal;Ações;Ações Livre;Qualificado;Aberto;N;1;2024-01-01
 1;11;11111111000111;2025-05-02;Classes de Cotas de Fundos FIF;ALFA AÇÕES FIC;Em Funcionamento Normal;Ações;Ações Livre;Qualificado;Aberto;N;1000.5;2026-12-22
-2;12;22222222000122;2025-05-02;Classes de Cotas de Fundos FIF;ALFA AÇÕES MASTER;Em Funcionamento Normal;Ações;Ações Livre;Profissional;Aberto;N;5000;2026-12-22
+2;12;22222222000122;2025-05-02;Classes de Cotas de Fundos FIF;ALFA  AÇÕES MASTER ;Em Funcionamento Normal;Ações;Ações Livre;Profissional;Aberto;N;5000;2026-12-22
 3;13;33333333000133;2025-05-02;Classes de Cotas de Fundos FIF;BETA RENDA FIXA;Em Funcionamento Normal;Renda Fixa;;;;;3000;2026-12-22
 4;14;44444444000144;2025-05-02;Classes de Cotas de Fundos FII;GAMA LOGÍSTICA;Em Funcionamento Normal;;;;;;9000;2026-12-22
 5;15;55555555000155;2025-05-02;Classes de Cotas de Fundos FIF;CAIXA SIMPLES;Em Funcionamento Normal;Renda Fixa;;;;;;
@@ -73,7 +73,7 @@ def _cda(mes, patrimonios, fundos=(), acoes=(), outros=(), ocultos=()):
         ),
         f'cda_fi_BLC_4_{anomes}': f'{comum};CD_ATIVO;DS_ATIVO;CD_ISIN;DT_FIM_VIGENCIA\n'
         + ''.join(
-            f'F;{c};X;{fim};{tipo};Ação ordinária;{q};{v};{papel};{papel} ON;BR;2026-12-18\n'
+            f'F;{c};X;{fim};{tipo};Ação ordinária;{q};{v};{papel};{papel}        ON      NM;BR;2026-12-18\n'
             for c, tipo, papel, q, v in acoes
         ),
         f'cda_fi_BLC_8_{anomes}': f'{comum};DS_ATIVO;EMISSOR\n'
@@ -127,6 +127,7 @@ class TestBusca(TestFundo):
         assert list(df.columns) == fundo.COLUNAS_BUSCA
         assert df['cnpj'].tolist() == [MASTER, FEEDER]
         assert df['patrimonio'].tolist() == [5000.0, 1000.5]
+        assert df['nome'][0] == 'ALFA AÇÕES MASTER'
         assert fundo.buscar('gama').empty
 
     def test_cnpj_com_e_sem_pontuacao_usa_o_registro_mais_novo(self):
@@ -387,6 +388,10 @@ class TestCarteira(TestFundo):
         assert df['codigo'].tolist()[:2] == [MASTER, CAIXA]
         assert set(df['data']) == {'2026-11-30'}
 
+    def test_nomes_sem_espacos_repetidos(self):
+        self.arquivos.update(self._maio('2026-11'))
+        assert fundo.carteira(MASTER)['descricao'][0] == 'ENEV3 ON NM'
+
     def test_vencimento_so_onde_o_papel_vence(self):
         self.arquivos.update(
             _cda(
@@ -405,9 +410,9 @@ class TestCarteira(TestFundo):
     def test_abrir_troca_fundos_pelas_posicoes_deles(self):
         self.arquivos.update(self._maio('2026-11'))
         df = fundo.carteira(FEEDER, abrir=True).set_index('descricao')
-        assert df.loc['ENEV3 ON', 'valor'] == 990
-        self.assertAlmostEqual(df.loc['ENEV3 ON', 'quantidade'], 19.8)
-        self.assertAlmostEqual(df.loc['ITUB4 ON', 'valor'], -9.9)
+        assert df.loc['ENEV3 ON NM', 'valor'] == 990
+        self.assertAlmostEqual(df.loc['ENEV3 ON NM', 'quantidade'], 19.8)
+        self.assertAlmostEqual(df.loc['ITUB4 ON NM', 'valor'], -9.9)
         self.assertAlmostEqual(df.loc['Disponibilidades', 'valor'], 20 + 9.9)
         assert pd.isna(df.loc['Disponibilidades', 'quantidade'])
         assert df['valor'].sum() == 1000

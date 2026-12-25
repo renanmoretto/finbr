@@ -93,6 +93,10 @@ def _ler(z: zipfile.ZipFile, nome: str) -> pl.DataFrame:
     return df.rename({c: _NOMES_ANTIGOS[c] for c in df.columns if c in _NOMES_ANTIGOS})
 
 
+def _sem_espacos(*colunas: str) -> pl.Expr:
+    return pl.col(*colunas).str.replace_all(r'\s+', ' ').str.strip_chars()
+
+
 def hoje() -> datetime.date:
     return datetime.date.today()
 
@@ -151,7 +155,12 @@ def cadastro() -> dict[str, pl.DataFrame]:
     url = f'{_URL}/CAD/DADOS/{nome}'
     conteudo = _cache.obter(f'cvm/{nome}', _DIA, lambda: _download(url))
     z = zipfile.ZipFile(io.BytesIO(conteudo))
-    return {t: _ler(z, f'registro_{t}.csv') for t in ('fundo', 'classe', 'subclasse')}
+    tabelas = {t: _ler(z, f'registro_{t}.csv') for t in ('fundo', 'classe', 'subclasse')}
+    nomes = ('Denominacao_Social', 'Gestor', 'Administrador')
+    return {
+        t: df.with_columns(_sem_espacos(*(c for c in nomes if c in df.columns)))
+        for t, df in tabelas.items()
+    }
 
 
 def _diario_do_arquivo(meses: list[str], cnpj: str) -> list[pl.DataFrame]:
@@ -243,7 +252,8 @@ class Carteiras:
         if not frames:
             return pl.DataFrame(schema=_ESQUEMA_CARTEIRA)
         df = pl.concat(frames).with_columns(
-            pl.col('quantidade', 'valor').cast(pl.Float64, strict=False)
+            pl.col('quantidade', 'valor').cast(pl.Float64, strict=False),
+            _sem_espacos('descricao', 'emissor'),
         )
         df = df.filter((pl.col('valor') != 0) | (pl.col('quantidade').fill_null(0) != 0))
         passivo = pl.col('tipo').str.contains(_PASSIVO)
