@@ -61,7 +61,7 @@ uv tool install git+https://github.com/renanmoretto/finbr
 Feito para agentes de IA que rodam comandos: dados reais do mercado brasileiro em vez de chute.
 
 - **Zero setup:** `uvx finbr <comando>` roda sem instalar, sem API key, sem cadastro.
-- **Saída estruturada:** `-f json` em todo subcomando; sem TTY a saída já sai em CSV.
+- **Saída estruturada:** `--json` (ou `-f json`) em todo subcomando; sem TTY a saída já sai em CSV.
 - **Autoexplicativo:** `finbr --help` e `finbr <comando> --help` listam tudo.
 - **Datas relativas:** `--since -1y`, `ontem`, `-5d`.
 
@@ -126,6 +126,7 @@ finbr b3 cotahist ano 2024 -o 2024.parquet # salva Parquet
 Flags universais:
 
 - `-f, --format {auto,table,json,csv,parquet}` — formato explícito.
+- `--json` — o mesmo que `-f json`.
 - `-o, --output FILE` — salva em arquivo (formato inferido da extensão).
 
 Comandos que devolvem um valor só, como `macro cdi`, `dus proximo` e `di1 DI1F27 dias`, imprimem o valor puro. Com `-f json`, ele vem com nome: `{"cdi": 0.1365}`.
@@ -238,6 +239,7 @@ Em `resultados`, `contabil` segue a competência e `financeiro` o caixa, que é 
 
 ```bash
 finbr fundo buscar dynamo cougar         # fundos com essas palavras no nome, com CNPJ e patrimônio
+finbr fundo buscar itau --limite 50       # o padrão são os 20 maiores; 0 traz todos
 finbr fundo 73232530000139               # patrimônio, cota, cotistas, gestor e retornos ao lado do CDI
 finbr fundo 73232530000139 rentabilidade # mês a mês, últimos 12 meses
 finbr fundo 73232530000139 rentabilidade --since 2024-01 --until 2025-12
