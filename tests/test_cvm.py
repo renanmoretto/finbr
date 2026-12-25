@@ -46,11 +46,43 @@ def _fake(zips):
 
 class TestEmpresa(unittest.TestCase):
     def test_exato_e_prefixo(self):
-        with mock.patch('finbr.cvm._zip', side_effect=_fake({})):
+        with (
+            mock.patch('finbr.cvm._zip', side_effect=_fake({})),
+            mock.patch('finbr.cvm._b3._get') as get,
+        ):
             assert cvm.empresa('petr4')['cnpj'] == CNPJ
             assert cvm.empresa('PETR11')['cnpj'] == CNPJ
-            with self.assertRaises(ValueError):
-                cvm.empresa('XPTO3')
+            get.assert_not_called()
+
+    def _pela_b3(self, ticker, *resultados):
+        resposta = {'page': {'totalPages': 1}, 'results': list(resultados)}
+        with (
+            mock.patch.dict('os.environ', {'FINBR_NO_CACHE': '1'}),
+            mock.patch('finbr.cvm._zip', side_effect=_fake({})),
+            mock.patch('finbr.cvm._b3._get', return_value=resposta) as get,
+        ):
+            return cvm.empresa(ticker), get
+
+    def test_sem_ticker_no_fca_usa_a_b3(self):
+        outra = {'issuingCompany': 'CCMS', 'companyName': 'CCM', 'cnpj': '12288046000137'}
+        certa = {'issuingCompany': 'CMIN', 'companyName': 'CSN MINERAÇÃO', 'cnpj': '8902291000115'}
+        empresa, get = self._pela_b3('CMIN3', outra, certa)
+        assert empresa == {'cnpj': '08.902.291/0001-15', 'nome': 'CSN MINERAÇÃO'}
+        assert get.call_args.args[1]['company'] == 'CMIN'
+
+    def test_cnpj_de_filial_na_b3_vira_o_da_cvm(self):
+        filial = {'issuingCompany': 'XPTO', 'companyName': 'PETRO', 'cnpj': '33000167000363'}
+        empresa, _ = self._pela_b3('XPTO3', filial)
+        assert empresa['cnpj'] == CNPJ
+
+    def test_ticker_que_nao_existe(self):
+        outra = {'issuingCompany': 'CCMS', 'companyName': 'CCM', 'cnpj': '12288046000137'}
+        for resultados in ([], [outra]):
+            with self.assertRaisesRegex(ValueError, 'nem na B3'):
+                self._pela_b3('XPTO3', *resultados)
+        with mock.patch('finbr.cvm._b3._get') as get:
+            assert cvm._b3.emissor('../X') is None
+            get.assert_not_called()
 
 
 class TestDemonstracao(unittest.TestCase):

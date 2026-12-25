@@ -20,6 +20,7 @@ import requests
 
 from .. import _cache
 from .._http import USER_AGENT
+from . import _b3
 
 _URL = 'https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC'
 _DIA = 24 * _cache.HORA
@@ -93,14 +94,16 @@ def _ler_csv(z: zipfile.ZipFile, nome: str) -> pd.DataFrame:
 
 
 def empresa(ticker: str) -> dict:
-    """CNPJ e nome da companhia de um ticker, pelo cadastro de valores mobiliários do FCA."""
+    """CNPJ e nome da companhia de um ticker, pelo FCA da CVM e, se faltar nele, pela lista da B3."""
     ticker = ticker.strip().upper()
     hoje = datetime.date.today()
+    cadastros = []
     for ano in (hoje.year, hoje.year - 1):
         z = _zip('FCA', ano)
         if z is None:
             continue
         df = _ler_csv(z, f'fca_cia_aberta_valor_mobiliario_{ano}.csv')
+        cadastros.append(df)
         codigos = df['Codigo_Negociacao'].fillna('').str.strip().str.upper()
         linhas = df[codigos == ticker]
         if linhas.empty:
@@ -109,8 +112,27 @@ def empresa(ticker: str) -> dict:
             linha = linhas.iloc[-1]
             logger.debug('cvm: %s -> %s (FCA %d)', ticker, linha['CNPJ_Companhia'], ano)
             return {'cnpj': linha['CNPJ_Companhia'], 'nome': linha['Nome_Empresarial']}
+
+    emissor = _b3.emissor(ticker[:4])
+    if emissor is not None:
+        logger.info('cvm: %s sem ticker no FCA; pela B3 é %s', ticker, emissor['nome'])
+        return _empresa_do_emissor(emissor, cadastros)
+
     dica = f'; se for um FII, use `finbr fii {ticker}`' if ticker.endswith('11') else ''
-    raise ValueError(f'ticker {ticker} não encontrado no cadastro da CVM (FCA){dica}')
+    raise ValueError(f'ticker {ticker} não encontrado no cadastro da CVM (FCA) nem na B3{dica}')
+
+
+def _empresa_do_emissor(emissor: dict, cadastros: list[pd.DataFrame]) -> dict:
+    """Troca o CNPJ da B3, que pode ser de uma filial, pelo que a companhia usa na CVM."""
+    raiz = emissor['cnpj'][:8]
+    for df in cadastros:
+        linhas = df[df['CNPJ_Companhia'].str.replace(r'\D', '', regex=True).str[:8] == raiz]
+        if not linhas.empty:
+            linha = linhas.iloc[-1]
+            return {'cnpj': linha['CNPJ_Companhia'], 'nome': linha['Nome_Empresarial']}
+    c = emissor['cnpj']
+    logger.warning('cvm: %s não está no FCA; usando o CNPJ da B3', emissor['nome'])
+    return {'cnpj': f'{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}', 'nome': emissor['nome']}
 
 
 def _bruto(

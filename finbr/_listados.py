@@ -29,7 +29,12 @@ def get(caminho: str, metodo: str, parametros: dict) -> Any:
     return response.json()
 
 
-def paginado(buscar: Callable[[str, dict], dict], metodo: str, parametros: dict) -> list[dict]:
+def paginado(
+    buscar: Callable[[str, dict], dict],
+    metodo: str,
+    parametros: dict,
+    aceita_vazio: bool = False,
+) -> list[dict]:
     """Junta os resultados de todas as páginas de `metodo`."""
     resultados: list[dict] = []
     pagina, total = 1, 1
@@ -38,7 +43,7 @@ def paginado(buscar: Callable[[str, dict], dict], metodo: str, parametros: dict)
         resultados += dados['results']
         total = dados['page']['totalPages']
         pagina += 1
-    if not resultados:
+    if not resultados and not aceita_vazio:
         raise requests.RequestException(f'b3: {metodo} devolveu lista vazia')
     logger.info('b3: %s -> %d registros', metodo, len(resultados))
     return resultados
